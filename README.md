@@ -2,8 +2,6 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestone M1 (core screenshot) is on the branch `m1-core-screenshot`. See [PINAKIN_PLAN.md](PINAKIN_PLAN.md) for the full plan.
-
 ## Features (planned for v1)
 
 - Screenshots of the full screen, a display, or a region
@@ -196,10 +194,6 @@ pinakin/
 - [ ] M5: consent, privacy, audit
 - [ ] M6: UI
 - [ ] M7: packaging and docs
-
-## Out of scope (v1)
-
-Audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing, cloud upload, scheduled recording, GIF export, Windows and macOS, Flatpak and Snap packaging, X11-only sessions, and a plugin system. Details in [PINAKIN_PLAN.md](PINAKIN_PLAN.md#10-out-of-scope-v1).
 
 ## License
 
