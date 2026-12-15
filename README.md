@@ -1,1 +1,206 @@
-# pinakin
+# Pinakin
+
+A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
+
+> **Status:** early development. Milestone M1 (core screenshot) is on the branch `m1-core-screenshot`. See [PINAKIN_PLAN.md](PINAKIN_PLAN.md) for the full plan.
+
+## Features (planned for v1)
+
+- Screenshots of the full screen, a display, or a region
+- Screen recording to MP4 (H.264) with hardware encoding when available
+- Agent control over MCP, with private mode, approval, scoped captures, and an audit log
+- Desktop UI (Tauri 2) for captures, gallery, agent activity, and settings
+- Works on Hyprland, niri, and COSMIC
+
+## Supported platforms
+
+| Distro                     | Compositor             |
+| -------------------------- | ---------------------- |
+| Arch, CachyOS, EndeavourOS | Hyprland, niri, COSMIC |
+| Fedora                     | Hyprland, niri, COSMIC |
+| Debian, Ubuntu, Pop!\_OS   | Hyprland, niri, COSMIC |
+| openSUSE                   | Hyprland, niri, COSMIC |
+
+Pinakin needs a Wayland session. X11-only sessions are not supported.
+
+## Requirements
+
+- PipeWire and WirePlumber
+- `xdg-desktop-portal`, plus the backend for your compositor:
+  - Hyprland: `xdg-desktop-portal-hyprland`
+  - niri: `xdg-desktop-portal-gnome`
+  - COSMIC: `xdg-desktop-portal-cosmic`
+- GStreamer with the PipeWire plugin and encoder plugins (`x264enc`, or a hardware encoder)
+- Rust stable (to build from source)
+
+Package names differ by distro. Search your package manager if a name doesn't match.
+
+## Installation
+
+> Packages are not published yet. Build from source for now.
+
+```sh
+git clone https://github.com/youngoat911/pinakin.git
+cd pinakin
+git checkout m1-core-screenshot
+cargo build --release
+```
+
+Copy the binary to a directory on your `PATH`:
+
+```sh
+install -Dm755 target/release/pinakin ~/.local/bin/pinakin
+```
+
+## Usage
+
+```sh
+pinakin shot        # take a screenshot
+pinakin toggle      # start or stop a recording   (M3)
+pinakin daemon      # run the background service  (M2)
+pinakin mcp         # run the MCP server for agents (M4)
+pinakin status      # show daemon and recording state
+```
+
+Commands marked with a milestone are not available until that milestone is merged.
+
+### Keyboard shortcuts
+
+Bind the commands in your compositor, since Wayland does not let apps grab global keys.
+
+**Hyprland** (`~/.config/hypr/hyprland.conf`):
+
+```
+bind = $mainMod SHIFT, S, exec, pinakin shot
+bind = $mainMod SHIFT, R, exec, pinakin toggle
+```
+
+**niri** (`~/.config/niri/config.kdl`):
+
+```kdl
+binds {
+    Mod+Shift+S { spawn "pinakin" "shot"; }
+    Mod+Shift+R { spawn "pinakin" "toggle"; }
+}
+```
+
+**COSMIC:** add the commands in Settings → Keyboard → Keyboard Shortcuts → Custom. Menu names vary by version.
+
+Check for clashes with existing binds before you use these. Examples are in `config/`.
+
+### Portal backends
+
+Choose the backend in `~/.config/xdg-desktop-portal/portals.conf`. Examples are in `config/portals.conf.example`.
+
+| Compositor | Backend                       | Entry                  |
+| ---------- | ----------------------------- | ---------------------- |
+| Hyprland   | `xdg-desktop-portal-hyprland` | `default=hyprland;gtk` |
+| niri       | `xdg-desktop-portal-gnome`    | `default=gnome;gtk`    |
+| COSMIC     | `xdg-desktop-portal-cosmic`   | `default=cosmic;gtk`   |
+
+## Configuration
+
+Settings live in `~/.config/pinakin/config.toml`. The UI edits the same file.
+
+```toml
+[output]
+screenshot_dir = "~/Pictures/Pinakin"
+video_dir      = "~/Videos/Pinakin"
+screenshot_format = "png"
+
+[recording]
+fps       = 30
+container = "mp4"
+
+[privacy]
+private_mode   = false
+agent_approval = "ask-once"   # "always" | "ask-once" | "never"
+audit_log_days = 30
+```
+
+Defaults and the full option list will be finalised in M5.
+
+## Agent integration (MCP)
+
+Pinakin exposes its capture tools over MCP, so agents can see the screen.
+
+```sh
+# Claude Code
+claude mcp add pinakin -- pinakin mcp
+```
+
+For Codex, add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.pinakin]
+command = "pinakin"
+args = ["mcp"]
+```
+
+Check each client's documentation for the current syntax.
+
+Tools:
+
+| Tool                           | Purpose                                              |
+| ------------------------------ | ---------------------------------------------------- |
+| `screenshot`                   | Capture the screen or a region, and return the image |
+| `record_start` / `record_stop` | Start and stop a recording                           |
+| `record_status`                | List active recordings                               |
+| `latest_screenshots`           | Return recent captures                               |
+| `extract_frames`               | Pull frames from a recording at given timestamps     |
+| `list_displays`                | List monitors                                        |
+| `list_captures`                | List recent captures and recordings                  |
+
+Every agent capture is recorded in the audit log. Private mode blocks all capture, including agent capture.
+
+## Privacy
+
+- Captures happen only through the desktop portal, so the compositor asks for consent.
+- **Private mode** blocks all capture from any source.
+- Agents get region or window scope by default. Full-screen capture must be enabled.
+- A visible indicator shows when something is being captured, and which client is doing it.
+- The audit log is stored locally. Image pixels are not logged.
+- No telemetry and no network access.
+
+Limitation: on Wayland, apps cannot identify each other's windows. Pinakin cannot automatically exclude password managers or other sensitive windows. Use private mode or region scope when that matters.
+
+## Development
+
+```sh
+cargo build           # build all crates
+cargo test            # run unit and integration tests
+cargo clippy          # lint
+```
+
+Layout:
+
+```
+pinakin/
+├── crates/
+│   ├── core/      # capture, portal, encoding, paths
+│   ├── daemon/    # state, IPC server, consent, audit log
+│   ├── mcp/       # MCP server
+│   └── cli/       # command-line entry point
+├── app/           # Tauri UI (later milestone)
+├── config/        # example compositor binds and portals config
+├── packaging/     # distro packaging (later milestone)
+└── docs/
+```
+
+## Roadmap
+
+- [x] M1: core screenshot (in progress, branch `m1-core-screenshot`)
+- [ ] M2: daemon and IPC
+- [ ] M3: recording
+- [ ] M4: MCP server
+- [ ] M5: consent, privacy, audit
+- [ ] M6: UI
+- [ ] M7: packaging and docs
+
+## Out of scope (v1)
+
+Audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing, cloud upload, scheduled recording, GIF export, Windows and macOS, Flatpak and Snap packaging, X11-only sessions, and a plugin system. Details in [PINAKIN_PLAN.md](PINAKIN_PLAN.md#10-out-of-scope-v1).
+
+## License
+
+To be decided before the first release. Note that ffmpeg and x264 have their own licence terms that affect distribution.
