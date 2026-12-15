@@ -3,7 +3,7 @@ use std::path::PathBuf;
 /// Errors from capture operations.
 ///
 /// Each variant maps to a stable machine-readable code via [`Error::code`], so
-/// callers (CLI now, daemon and MCP later) can tell failure kinds apart.
+/// callers (CLI, daemon, and later MCP) can tell failure kinds apart.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("no D-Bus session bus: {0}")]
@@ -21,14 +21,26 @@ pub enum Error {
     )]
     PortalDenied,
 
+    #[error("the screenshot portal did not answer within {0} s")]
+    PortalTimeout(u64),
+
     #[error("unexpected portal response: {0}")]
     PortalProtocol(String),
 
     #[error("portal returned a URI that is not a local file: {0}")]
     UnsupportedUri(String),
 
-    #[error("portal image is not a PNG: {}", .0.display())]
-    UnexpectedFormat(PathBuf),
+    #[error("{0}")]
+    NoDisplay(String),
+
+    #[error("invalid region: {0}")]
+    InvalidRegion(String),
+
+    #[error("invalid config file {}: {message}", .path.display())]
+    ConfigInvalid { path: PathBuf, message: String },
+
+    #[error("image processing failed: {0}")]
+    Image(String),
 
     #[error("could not determine an output folder (no picture or home directory)")]
     NoOutputDir,
@@ -49,9 +61,13 @@ impl Error {
             Error::PortalUnavailable(_) => "portal_unavailable",
             Error::PortalCancelled => "portal_cancelled",
             Error::PortalDenied => "portal_denied",
+            Error::PortalTimeout(_) => "portal_timeout",
             Error::PortalProtocol(_) => "portal_protocol",
             Error::UnsupportedUri(_) => "unsupported_uri",
-            Error::UnexpectedFormat(_) => "unexpected_format",
+            Error::NoDisplay(_) => "no_display",
+            Error::InvalidRegion(_) => "invalid_region",
+            Error::ConfigInvalid { .. } => "config_invalid",
+            Error::Image(_) => "image_error",
             Error::NoOutputDir => "no_output_dir",
             Error::Io { .. } => "io",
         }

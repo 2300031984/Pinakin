@@ -25,6 +25,32 @@ pub fn default_screenshot_dir() -> Result<PathBuf> {
         .ok_or(Error::NoOutputDir)
 }
 
+/// Default folder for recordings: `$XDG_VIDEOS_DIR/Pinakin`, falling back to
+/// `~/Videos/Pinakin`.
+pub fn default_video_dir() -> Result<PathBuf> {
+    if let Some(videos) = dirs::video_dir() {
+        return Ok(videos.join(APP_DIR));
+    }
+    dirs::home_dir()
+        .map(|home| home.join("Videos").join(APP_DIR))
+        .ok_or(Error::NoOutputDir)
+}
+
+/// Expands a leading `~` or `~/` to the home directory.
+pub fn expand_tilde(raw: &str) -> Result<PathBuf> {
+    let rest = match raw.strip_prefix('~') {
+        None => return Ok(PathBuf::from(raw)),
+        Some("") => "",
+        Some(rest) => match rest.strip_prefix('/') {
+            Some(rest) => rest,
+            // `~user/...` is not supported.
+            None => return Ok(PathBuf::from(raw)),
+        },
+    };
+    let home = dirs::home_dir().ok_or(Error::NoOutputDir)?;
+    Ok(if rest.is_empty() { home } else { home.join(rest) })
+}
+
 /// File name for a capture taken at `ts`, e.g. `pinakin-2026-12-15_15-45-03.png`.
 ///
 /// `n` is the collision counter: 0 gives the plain name, 2 and up append `-n`.
@@ -97,6 +123,15 @@ mod tests {
         assert_eq!(second, tmp.path().join("pinakin-2026-12-05_09-04-03-2.png"));
         assert_eq!(third, tmp.path().join("pinakin-2026-12-05_09-04-03-3.png"));
         assert_eq!(fs::read(&first).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn tilde_expands_to_home() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(expand_tilde("~").unwrap(), home);
+        assert_eq!(expand_tilde("~/Pictures/Pinakin").unwrap(), home.join("Pictures/Pinakin"));
+        assert_eq!(expand_tilde("/abs/~/x").unwrap(), PathBuf::from("/abs/~/x"));
+        assert_eq!(expand_tilde("~other/x").unwrap(), PathBuf::from("~other/x"));
     }
 
     #[test]
