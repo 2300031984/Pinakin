@@ -2,6 +2,8 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
+> **Status:** early development. Milestone M1 (core screenshot) is merged to `main`. M2 (daemon and IPC) is next. See [review.md](review.md) for the full plan.
+
 ## Features (planned for v1)
 
 - Screenshots of the full screen, a display, or a region
@@ -40,7 +42,6 @@ Package names differ by distro. Search your package manager if a name doesn't ma
 ```sh
 git clone https://github.com/youngoat911/pinakin.git
 cd pinakin
-git checkout m1-core-screenshot
 cargo build --release
 ```
 
@@ -155,7 +156,7 @@ Every agent capture is recorded in the audit log. Private mode blocks all captur
 
 - Captures happen only through the desktop portal, so the compositor asks for consent.
 - **Private mode** blocks all capture from any source.
-- Agents get region or window scope by default. Full-screen capture must be enabled.
+- Agents must pass a display or region. Windows are not supported. Full-display capture for agents must be enabled in settings.
 - A visible indicator shows when something is being captured, and which client is doing it.
 - The audit log is stored locally. Image pixels are not logged.
 - No telemetry and no network access.
@@ -187,7 +188,7 @@ pinakin/
 
 ## Roadmap
 
-- [x] M1: core screenshot (in progress, branch `m1-core-screenshot`)
+- [x] M1: core screenshot (merged to `main`)
 - [ ] M2: daemon and IPC
 - [ ] M3: recording
 - [ ] M4: MCP server
@@ -195,6 +196,10 @@ pinakin/
 - [ ] M6: UI
 - [ ] M7: packaging and docs
 
+## Out of scope (v1)
+
+Audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing, cloud upload, scheduled recording, GIF export, Windows and macOS, Flatpak and Snap packaging, X11-only sessions, and a plugin system. Details in [review.md](review.md#10-out-of-scope-v1).
+
 ## License
 
-To be decided before the first release. Note that ffmpeg and x264 have their own licence terms that affect distribution.
+Proposed: `MIT OR Apache-2.0`, pending confirmation before the first release. GStreamer plugins, including the x264 encoder plugin, have their own licence terms that affect how packages are distributed.
