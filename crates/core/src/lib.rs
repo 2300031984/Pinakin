@@ -1,9 +1,15 @@
-//! Pinakin core: capture through xdg-desktop-portal, output paths, timestamps.
+//! Pinakin core: capture through xdg-desktop-portal, display layout, image
+//! output, configuration, and paths.
 
+pub mod config;
+pub mod displays;
 pub mod error;
+pub mod geometry;
 pub mod paths;
 pub mod portal;
 pub mod screenshot;
 
+pub use config::{Config, ImageFormat};
 pub use error::{Error, Result};
-pub use screenshot::{ShotOptions, take_screenshot};
+pub use geometry::{Display, Rect, Target};
+pub use screenshot::{Capture, ShotOptions, take_screenshot};

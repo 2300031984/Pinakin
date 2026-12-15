@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use zbus::Connection;
@@ -47,7 +48,10 @@ fn new_token() -> String {
 
 /// Asks the portal for a non-interactive full screenshot and returns the URI
 /// of the image file the portal wrote.
-pub async fn screenshot_uri(conn: &Connection) -> Result<String> {
+///
+/// If the portal has not answered within `timeout`, the request is closed and
+/// [`Error::PortalTimeout`] is returned.
+pub async fn screenshot_uri(conn: &Connection, timeout: Duration) -> Result<String> {
     let unique = conn
         .unique_name()
         .ok_or_else(|| Error::PortalProtocol("connection has no unique name".into()))?
@@ -55,7 +59,33 @@ pub async fn screenshot_uri(conn: &Connection) -> Result<String> {
     let token = new_token();
     let expected = request_path(&unique, &token);
 
-    let request = zbus::Proxy::new(conn, PORTAL_BUS_NAME, expected.as_str(), REQUEST_INTERFACE)
+    match tokio::time::timeout(timeout, request_screenshot(conn, &token, &expected)).await {
+        Ok(result) => result,
+        Err(_) => {
+            tracing::warn!(request = %expected, "portal request timed out; closing it");
+            close_request(conn, &expected).await;
+            Err(Error::PortalTimeout(timeout.as_secs()))
+        }
+    }
+}
+
+/// Best-effort `Request.Close`, so the portal drops a request we gave up on.
+async fn close_request(conn: &Connection, path: &str) {
+    let close = async {
+        let proxy = zbus::Proxy::new(conn, PORTAL_BUS_NAME, path, REQUEST_INTERFACE).await?;
+        proxy.call_method("Close", &()).await?;
+        Ok::<_, zbus::Error>(())
+    };
+    match tokio::time::timeout(Duration::from_secs(1), close).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::debug!(error = %e, "closing portal request failed"),
+        Err(_) => tracing::debug!("closing portal request timed out"),
+    }
+}
+
+async fn request_screenshot(conn: &Connection, token: &str, expected: &str) -> Result<String> {
+
+    let request = zbus::Proxy::new(conn, PORTAL_BUS_NAME, expected, REQUEST_INTERFACE)
         .await
         .map_err(|e| Error::PortalProtocol(e.to_string()))?;
     let mut responses = request
@@ -68,7 +98,7 @@ pub async fn screenshot_uri(conn: &Connection) -> Result<String> {
         .map_err(|e| Error::PortalUnavailable(e.to_string()))?;
 
     let mut options: HashMap<&str, Value<'_>> = HashMap::new();
-    options.insert("handle_token", Value::from(token.as_str()));
+    options.insert("handle_token", Value::from(token));
     options.insert("interactive", Value::from(false));
     options.insert("modal", Value::from(false));
 

@@ -1,0 +1,142 @@
+//! IPC messages between clients and the daemon.
+//!
+//! One request per connection: the client writes one JSON object and a
+//! newline, the daemon answers with one JSON object and a newline, then
+//! closes the connection.
+
+use std::path::PathBuf;
+
+use pinakin_core::{Capture, ImageFormat, Rect};
+use serde::{Deserialize, Serialize};
+
+/// Largest request the daemon reads, in bytes.
+pub const MAX_REQUEST_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Request {
+    Screenshot(ScreenshotArgs),
+    Status,
+}
+
+/// Arguments for a screenshot. Unset fields use the config file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScreenshotArgs {
+    /// One monitor, by connector name. Not combinable with `region`.
+    pub display: Option<String>,
+    /// A rectangle in logical coordinates. Not combinable with `display`.
+    pub region: Option<Rect>,
+    pub format: Option<ImageFormat>,
+    /// Output folder, as an absolute path.
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Response {
+    Ok(Reply),
+    Error(ErrorReply),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reply {
+    Screenshot(Capture),
+    Status(Status),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    pub version: String,
+    pub pid: u32,
+    pub uptime_secs: u64,
+    /// Screenshot requests running or waiting for their turn.
+    pub captures_pending: usize,
+}
+
+/// A structured error: `code` is stable and machine-readable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorReply {
+    pub code: String,
+    pub message: String,
+}
+
+impl ErrorReply {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        ErrorReply {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl From<pinakin_core::Error> for ErrorReply {
+    fn from(e: pinakin_core::Error) -> Self {
+        ErrorReply::new(e.code(), e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn requests_have_a_stable_wire_format() {
+        let req = Request::Screenshot(ScreenshotArgs {
+            region: Some(Rect { x: 1, y: 2, width: 3, height: 4 }),
+            format: Some(ImageFormat::Jpeg),
+            ..Default::default()
+        });
+        assert_eq!(
+            serde_json::to_value(&req).unwrap(),
+            json!({
+                "cmd": "screenshot",
+                "display": null,
+                "region": {"x": 1, "y": 2, "width": 3, "height": 4},
+                "format": "jpeg",
+                "dir": null
+            })
+        );
+        assert_eq!(serde_json::to_value(Request::Status).unwrap(), json!({"cmd": "status"}));
+    }
+
+    #[test]
+    fn screenshot_fields_are_optional() {
+        let req: Request = serde_json::from_str(r#"{"cmd":"screenshot"}"#).unwrap();
+        assert_eq!(req, Request::Screenshot(ScreenshotArgs::default()));
+    }
+
+    #[test]
+    fn unknown_fields_and_commands_are_rejected() {
+        assert!(serde_json::from_str::<Request>(r#"{"cmd":"screenshot","window":1}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"cmd":"format_disk"}"#).is_err());
+    }
+
+    #[test]
+    fn responses_round_trip() {
+        let ok = Response::Ok(Reply::Status(Status {
+            version: "0.1.0".into(),
+            pid: 7,
+            uptime_secs: 3,
+            captures_pending: 0,
+        }));
+        let err = Response::Error(ErrorReply::new("portal_timeout", "slow"));
+        for r in [ok, err] {
+            let text = serde_json::to_string(&r).unwrap();
+            assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), r);
+        }
+        assert_eq!(
+            serde_json::to_value(Response::Error(ErrorReply::new("a", "b"))).unwrap(),
+            json!({"error": {"code": "a", "message": "b"}})
+        );
+    }
+
+    #[test]
+    fn core_errors_keep_their_code() {
+        let reply = ErrorReply::from(pinakin_core::Error::PortalTimeout(30));
+        assert_eq!(reply.code, "portal_timeout");
+        assert!(reply.message.contains("30"));
+    }
+}

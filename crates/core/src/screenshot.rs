@@ -1,35 +1,55 @@
-//! Full-screen screenshot through the Screenshot portal.
+//! Screenshots through the Screenshot portal, cropped and encoded as asked.
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::Local;
+use image::DynamicImage;
+use image::codecs::jpeg::JpegEncoder;
+use serde::{Deserialize, Serialize};
+use zbus::Connection;
 
+use crate::config::ImageFormat;
 use crate::error::{Error, Result};
+use crate::geometry::{self, Crop};
 use crate::{paths, portal};
 
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+const JPEG_QUALITY: u8 = 90;
+
+/// Portal timeout used by the daemon (R8).
+pub const PORTAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Options for [`take_screenshot`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ShotOptions {
-    /// Output folder. `None` means [`paths::default_screenshot_dir`].
-    pub dir: Option<PathBuf>,
+    pub dir: PathBuf,
+    pub format: ImageFormat,
+    /// `None` keeps the whole desktop.
+    pub crop: Option<Crop>,
+    pub timeout: Duration,
 }
 
-/// Takes a full-screen screenshot and saves it as a timestamped PNG in the
-/// output folder. Returns the saved file's path.
-pub async fn take_screenshot(opts: &ShotOptions) -> Result<PathBuf> {
-    let dir = match &opts.dir {
-        Some(dir) => dir.clone(),
-        None => paths::default_screenshot_dir()?,
-    };
-    let conn = portal::session_bus().await?;
-    let uri = portal::screenshot_uri(&conn).await?;
+/// A saved screenshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capture {
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub format: ImageFormat,
+}
+
+/// Takes a screenshot through the portal on `conn`, then crops and saves it.
+pub async fn take_screenshot(conn: &Connection, opts: &ShotOptions) -> Result<Capture> {
+    let uri = portal::screenshot_uri(conn, opts.timeout).await?;
     tracing::debug!(%uri, "portal wrote screenshot");
     let source = file_uri_to_path(&uri)?;
-    save_into(&source, &dir)
+    let (dir, format, crop) = (opts.dir.clone(), opts.format, opts.crop);
+    tokio::task::spawn_blocking(move || finish(&source, &dir, format, crop.as_ref()))
+        .await
+        .map_err(|e| Error::Image(format!("image task failed: {e}")))?
 }
 
 /// Converts a `file://` URI (possibly percent-encoded) to a local path.
@@ -43,46 +63,125 @@ pub fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
         .map_err(|()| Error::UnsupportedUri(uri.to_owned()))
 }
 
-/// Moves the portal's PNG at `source` into `dir` under a timestamped name.
+/// Saves the portal's image at `source` into `dir` under a timestamped name,
+/// cropped to `crop` and encoded as `format`, then removes `source`.
 ///
-/// The destination is created exclusively, so an existing file is never
-/// overwritten. The portal's temporary copy is removed afterwards.
-pub fn save_into(source: &Path, dir: &Path) -> Result<PathBuf> {
-    let mut src = File::open(source)
-        .map_err(|e| Error::io(format!("opening {}", source.display()), e))?;
-    if !has_png_magic(&mut src)? {
-        return Err(Error::UnexpectedFormat(source.to_owned()));
-    }
-    // Rewind after reading the header.
-    let mut src = File::open(source)
-        .map_err(|e| Error::io(format!("opening {}", source.display()), e))?;
-
-    let (dest, mut out) = paths::create_unique_file(dir, &Local::now(), "png")?;
-    if let Err(e) = io::copy(&mut src, &mut out).and_then(|_| out.sync_all()) {
-        let _ = fs::remove_file(&dest);
-        return Err(Error::io(format!("writing {}", dest.display()), e));
-    }
-
+/// An uncropped PNG is copied byte for byte; anything else is re-encoded.
+/// The destination is created exclusively, so no file is ever overwritten.
+/// On error nothing is left in `dir` and `source` is kept.
+pub fn finish(source: &Path, dir: &Path, format: ImageFormat, crop: Option<&Crop>) -> Result<Capture> {
+    let passthrough = crop.is_none() && format == ImageFormat::Png && is_png(source)?;
+    let capture = if passthrough {
+        copy_png(source, dir)?
+    } else {
+        reencode(source, dir, format, crop)?
+    };
     if let Err(e) = fs::remove_file(source) {
         tracing::warn!(path = %source.display(), error = %e, "could not remove portal's copy");
     }
-    Ok(dest)
+    Ok(capture)
 }
 
-fn has_png_magic(file: &mut File) -> Result<bool> {
+fn copy_png(source: &Path, dir: &Path) -> Result<Capture> {
+    let (width, height) = image::image_dimensions(source)
+        .map_err(|e| Error::Image(format!("reading {}: {e}", source.display())))?;
+    let mut src = File::open(source)
+        .map_err(|e| Error::io(format!("opening {}", source.display()), e))?;
+    write_new(dir, ImageFormat::Png, |out| {
+        io::copy(&mut src, out)
+            .map(|_| ())
+            .map_err(|e| Error::io("copying screenshot", e))
+    })?
+    .with(width, height, ImageFormat::Png)
+}
+
+fn reencode(source: &Path, dir: &Path, format: ImageFormat, crop: Option<&Crop>) -> Result<Capture> {
+    let img = image::ImageReader::open(source)
+        .map_err(|e| Error::io(format!("opening {}", source.display()), e))?
+        .with_guessed_format()
+        .map_err(|e| Error::io(format!("reading {}", source.display()), e))?
+        .decode()
+        .map_err(|e| Error::Image(format!("decoding {}: {e}", source.display())))?;
+
+    let img = match crop {
+        Some(crop) => {
+            let px = geometry::to_pixels(crop, img.width(), img.height())?;
+            img.crop_imm(px.x, px.y, px.width, px.height)
+        }
+        None => img,
+    };
+    let (width, height) = (img.width(), img.height());
+    write_new(dir, format, |out| encode(&img, format, out))?.with(width, height, format)
+}
+
+fn encode(img: &DynamicImage, format: ImageFormat, out: &mut BufWriter<File>) -> Result<()> {
+    let result = match format {
+        ImageFormat::Png => img.write_to(out, image::ImageFormat::Png),
+        ImageFormat::Jpeg => {
+            let rgb = img.to_rgb8();
+            JpegEncoder::new_with_quality(out, JPEG_QUALITY).encode_image(&rgb)
+        }
+    };
+    result.map_err(|e| Error::Image(format!("encoding {format:?}: {e}")))
+}
+
+struct Written(PathBuf);
+
+impl Written {
+    fn with(self, width: u32, height: u32, format: ImageFormat) -> Result<Capture> {
+        Ok(Capture { path: self.0, width, height, format })
+    }
+}
+
+/// Creates a new timestamped file in `dir` and fills it with `write`. On
+/// failure the partial file is removed.
+fn write_new(
+    dir: &Path,
+    format: ImageFormat,
+    write: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
+) -> Result<Written> {
+    let (dest, file) = paths::create_unique_file(dir, &Local::now(), format.extension())?;
+    let mut out = BufWriter::new(file);
+    let result = write(&mut out).and_then(|()| {
+        out.flush()
+            .and_then(|()| out.get_ref().sync_all())
+            .map_err(|e| Error::io(format!("writing {}", dest.display()), e))
+    });
+    match result {
+        Ok(()) => Ok(Written(dest)),
+        Err(e) => {
+            let _ = fs::remove_file(&dest);
+            Err(e)
+        }
+    }
+}
+
+fn is_png(path: &Path) -> Result<bool> {
+    let mut file =
+        File::open(path).map_err(|e| Error::io(format!("opening {}", path.display()), e))?;
     let mut header = [0u8; 8];
     match file.read_exact(&mut header) {
         Ok(()) => Ok(&header == PNG_MAGIC),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
-        Err(e) => Err(Error::io("reading portal image", e)),
+        Err(e) => Err(Error::io(format!("reading {}", path.display()), e)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::Rect;
+    use image::{GenericImageView, Rgb, RgbImage};
 
-    const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest-of-file";
+    /// A `w`x`h` PNG whose pixel at (x, y) encodes x and y, so crops are checkable.
+    fn write_png(path: &Path, w: u32, h: u32) {
+        let img = RgbImage::from_fn(w, h, |x, y| Rgb([x as u8, y as u8, 0]));
+        img.save_with_format(path, image::ImageFormat::Png).unwrap();
+    }
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
+        Rect { x, y, width, height }
+    }
 
     #[test]
     fn file_uri_is_percent_decoded() {
@@ -101,39 +200,73 @@ mod tests {
     }
 
     #[test]
-    fn save_into_moves_png_to_timestamped_file() {
+    fn uncropped_png_is_copied_unchanged() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path().join("portal.png");
-        fs::write(&source, TINY_PNG).unwrap();
+        write_png(&source, 64, 32);
+        let original = fs::read(&source).unwrap();
         let out = tmp.path().join("out");
 
-        let dest = save_into(&source, &out).unwrap();
+        let cap = finish(&source, &out, ImageFormat::Png, None).unwrap();
 
-        assert_eq!(dest.parent().unwrap(), out);
-        let name = dest.file_name().unwrap().to_str().unwrap();
+        assert_eq!(cap.path.parent().unwrap(), out);
+        let name = cap.path.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("pinakin-") && name.ends_with(".png"), "{name}");
-        assert_eq!(fs::read(&dest).unwrap(), TINY_PNG);
+        assert_eq!((cap.width, cap.height, cap.format), (64, 32, ImageFormat::Png));
+        assert_eq!(fs::read(&cap.path).unwrap(), original);
         assert!(!source.exists(), "portal copy should be removed");
     }
 
     #[test]
-    fn save_into_rejects_non_png_and_leaves_no_output() {
+    fn crop_selects_the_right_pixels() {
         let tmp = tempfile::tempdir().unwrap();
-        let source = tmp.path().join("portal.jpg");
-        fs::write(&source, b"\xff\xd8\xff\xe0 jpeg").unwrap();
-        let out = tmp.path().join("out");
+        let source = tmp.path().join("portal.png");
+        write_png(&source, 100, 50);
+        let crop = Crop { target: rect(10, 5, 20, 15), bounds: rect(0, 0, 100, 50) };
 
-        let err = save_into(&source, &out).unwrap_err();
+        let cap = finish(&source, tmp.path(), ImageFormat::Png, Some(&crop)).unwrap();
 
-        assert_eq!(err.code(), "unexpected_format");
-        assert!(source.exists());
-        assert!(!out.exists());
+        assert_eq!((cap.width, cap.height), (20, 15));
+        let img = image::open(&cap.path).unwrap();
+        assert_eq!(img.dimensions(), (20, 15));
+        assert_eq!(img.to_rgb8().get_pixel(0, 0), &Rgb([10, 5, 0]));
+        assert_eq!(img.to_rgb8().get_pixel(19, 14), &Rgb([29, 19, 0]));
     }
 
     #[test]
-    fn save_into_reports_missing_source() {
+    fn jpeg_output_is_a_jpeg_with_jpg_extension() {
         let tmp = tempfile::tempdir().unwrap();
-        let err = save_into(&tmp.path().join("missing.png"), tmp.path()).unwrap_err();
+        let source = tmp.path().join("portal.png");
+        write_png(&source, 40, 30);
+
+        let cap = finish(&source, tmp.path(), ImageFormat::Jpeg, None).unwrap();
+
+        assert_eq!(cap.path.extension().unwrap(), "jpg");
+        assert_eq!(cap.format, ImageFormat::Jpeg);
+        let bytes = fs::read(&cap.path).unwrap();
+        assert_eq!(&bytes[..3], b"\xff\xd8\xff");
+        assert_eq!(image::image_dimensions(&cap.path).unwrap(), (40, 30));
+    }
+
+    #[test]
+    fn undecodable_image_leaves_no_output_and_keeps_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("portal.png");
+        fs::write(&source, b"definitely not an image").unwrap();
+        let out = tmp.path().join("out");
+
+        let err = finish(&source, &out, ImageFormat::Png, None).unwrap_err();
+
+        assert_eq!(err.code(), "image_error");
+        assert!(source.exists());
+        assert_eq!(fs::read_dir(&out).map(|d| d.count()).unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn missing_source_is_io_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = finish(&tmp.path().join("missing.png"), tmp.path(), ImageFormat::Png, None)
+            .unwrap_err();
         assert_eq!(err.code(), "io");
     }
 }
