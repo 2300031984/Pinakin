@@ -5,7 +5,7 @@ use std::process::{ExitCode, Stdio};
 use clap::{Args, Parser, Subcommand};
 use pinakin_core::{ImageFormat, Rect};
 use pinakin_daemon::client::{self, ClientError, START_TIMEOUT};
-use pinakin_daemon::protocol::{Reply, Request, Response, ScreenshotArgs};
+use pinakin_daemon::protocol::{RecordArgs, Reply, Request, Response, ScreenshotArgs, StopArgs};
 use pinakin_daemon::server::{self, Options, Started};
 
 /// Wayland screen recorder and screenshot tool.
@@ -24,6 +24,8 @@ struct Cli {
 enum Command {
     /// Take a screenshot and print the saved file's path. Starts the daemon if needed.
     Shot(ShotArgs),
+    /// Start a recording, or stop the one that is running. Starts the daemon if needed.
+    Toggle(ToggleArgs),
     /// Run the background service that owns all capture.
     Daemon,
     /// Show whether the daemon is running.
@@ -47,6 +49,31 @@ struct ShotArgs {
     /// Output folder (default from config, else $XDG_PICTURES_DIR/Pinakin).
     #[arg(long, value_name = "DIR")]
     dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct ToggleArgs {
+    /// Record one monitor, by connector name (e.g. eDP-1). Without --display
+    /// or --region, pick the monitor in the portal dialog.
+    #[arg(long, value_name = "NAME", conflicts_with = "region")]
+    display: Option<String>,
+
+    /// Record a region in compositor coordinates, inside one monitor.
+    #[arg(long, value_name = "X,Y,W,H", value_parser = parse_region)]
+    region: Option<Rect>,
+
+    /// Frames per second, 1 to 120 (default from config, else 30).
+    #[arg(long, value_parser = parse_fps)]
+    fps: Option<u32>,
+
+    /// Output folder (default from config, else $XDG_VIDEOS_DIR/Pinakin).
+    #[arg(long, value_name = "DIR")]
+    dir: Option<PathBuf>,
+}
+
+fn parse_fps(s: &str) -> Result<u32, String> {
+    let fps: u32 = s.parse().map_err(|_| format!("not a number: {s:?}"))?;
+    pinakin_core::config::check_fps(fps)
 }
 
 fn parse_region(s: &str) -> Result<Rect, String> {
@@ -75,6 +102,7 @@ async fn main() -> ExitCode {
 
     match cli.command {
         Command::Shot(args) => shot(args, cli.verbose).await,
+        Command::Toggle(args) => toggle(args, cli.verbose).await,
         Command::Daemon => daemon().await,
         Command::Status => status().await,
     }
@@ -130,6 +158,50 @@ async fn shot(args: ShotArgs, verbose: bool) -> ExitCode {
     }
 }
 
+async fn toggle(args: ToggleArgs, verbose: bool) -> ExitCode {
+    let socket = match socket() {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let dir = match args.dir.map(std::path::absolute).transpose() {
+        Ok(dir) => dir,
+        Err(e) => return fail("io", format!("resolving --dir: {e}")),
+    };
+    let start = Request::RecordStart(RecordArgs {
+        display: args.display,
+        region: args.region,
+        fps: args.fps,
+        dir,
+    });
+
+    let response =
+        client::call_or_start(&socket, &start, || spawn_daemon(verbose), START_TIMEOUT).await;
+    let response = match response {
+        Ok(Response::Error(e)) if e.code == "already_recording" => {
+            client::call(&socket, &Request::RecordStop(StopArgs::default())).await
+        }
+        other => other,
+    };
+    match response {
+        Ok(Response::Ok(Reply::RecordingStarted(r))) => {
+            println!("recording started: {}", r.path.display());
+            ExitCode::SUCCESS
+        }
+        Ok(Response::Ok(Reply::RecordingSaved(r))) => {
+            println!(
+                "recording saved: {} ({:.1} s, {} bytes)",
+                r.path.display(),
+                r.duration_secs,
+                r.size_bytes
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(Response::Ok(other)) => fail("daemon_protocol", format!("unexpected reply {other:?}")),
+        Ok(Response::Error(e)) => fail(&e.code, e.message),
+        Err(e) => fail(e.code(), e),
+    }
+}
+
 async fn status() -> ExitCode {
     let socket = match socket() {
         Ok(s) => s,
@@ -140,6 +212,19 @@ async fn status() -> ExitCode {
             println!("daemon: running (pid {}, version {})", s.pid, s.version);
             println!("uptime: {} s", s.uptime_secs);
             println!("captures pending: {}", s.captures_pending);
+            match s.recordings.as_slice() {
+                [] => println!("recording: none"),
+                recordings => {
+                    for r in recordings {
+                        println!(
+                            "recording: {} ({:.0} s, {} fps)",
+                            r.path.display(),
+                            r.elapsed_secs,
+                            r.fps
+                        );
+                    }
+                }
+            }
             ExitCode::SUCCESS
         }
         Ok(Response::Ok(other)) => fail("daemon_protocol", format!("unexpected reply {other:?}")),
@@ -172,8 +257,10 @@ async fn daemon() -> ExitCode {
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let mut term = signal(SignalKind::terminate()).expect("installing SIGTERM handler");
+    let mut hangup = signal(SignalKind::hangup()).expect("installing SIGHUP handler");
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
+        _ = hangup.recv() => {}
     }
 }

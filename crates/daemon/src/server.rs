@@ -19,6 +19,7 @@ use tokio::sync::Mutex;
 use crate::protocol::{
     ErrorReply, MAX_REQUEST_BYTES, Reply, Request, Response, ScreenshotArgs, Status,
 };
+use crate::recording::{Recordings, VideoSource};
 
 /// Source of the monitor layout. Real daemons ask Wayland; tests use a fixed list.
 pub trait DisplaySource: Send + Sync + 'static {
@@ -49,6 +50,10 @@ pub struct Options {
     pub bus_address: Option<String>,
     pub portal_timeout: Duration,
     pub displays: Arc<dyn DisplaySource>,
+    /// Where recordings get their frames.
+    pub video_source: VideoSource,
+    /// File for ScreenCast restore tokens; `None` keeps none.
+    pub restore_tokens: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -79,6 +84,8 @@ impl Options {
             bus_address: None,
             portal_timeout: PORTAL_TIMEOUT,
             displays: Arc::new(WaylandDisplays),
+            video_source: VideoSource::PipeWire,
+            restore_tokens: pinakin_core::screencast::TokenStore::default_path(),
         })
     }
 }
@@ -96,12 +103,13 @@ pub struct Daemon {
     _lock: File,
 }
 
-struct State {
-    opts: Options,
+pub(crate) struct State {
+    pub(crate) opts: Options,
     started: Instant,
     /// Portal captures run one at a time.
     capture_lock: Mutex<()>,
     pending: AtomicUsize,
+    recordings: Recordings,
 }
 
 /// Takes the single-instance lock and binds the socket. Must be called inside
@@ -155,6 +163,7 @@ pub fn bind(opts: Options) -> Result<Started, StartError> {
             started: Instant::now(),
             capture_lock: Mutex::new(()),
             pending: AtomicUsize::new(0),
+            recordings: Recordings::default(),
         }),
         _lock: lock,
     }))
@@ -165,7 +174,8 @@ impl Daemon {
         &self.socket_path
     }
 
-    /// Serves clients until `shutdown` completes, then removes the socket.
+    /// Serves clients until `shutdown` completes, then finishes any
+    /// recording and removes the socket.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
         loop {
@@ -180,6 +190,7 @@ impl Daemon {
                 },
             }
         }
+        self.state.recordings.shutdown().await;
         let _ = fs::remove_file(&self.socket_path);
         tracing::info!("daemon stopped");
     }
@@ -214,6 +225,10 @@ async fn handle(request: Request, state: &State) -> Response {
     let result = match request {
         Request::Status => Ok(Reply::Status(status(state))),
         Request::Screenshot(args) => screenshot(args, state).await.map(Reply::Screenshot),
+        Request::RecordStart(args) => {
+            state.recordings.start(args, state).await.map(Reply::RecordingStarted)
+        }
+        Request::RecordStop(args) => state.recordings.stop(args).await.map(Reply::RecordingSaved),
     };
     match result {
         Ok(reply) => Response::Ok(reply),
@@ -230,6 +245,7 @@ fn status(state: &State) -> Status {
         pid: std::process::id(),
         uptime_secs: state.started.elapsed().as_secs(),
         captures_pending: state.pending.load(Ordering::SeqCst),
+        recordings: state.recordings.status(),
     }
 }
 
@@ -299,7 +315,7 @@ async fn screenshot(
     Ok(capture)
 }
 
-async fn connect_bus(address: Option<&str>) -> Result<zbus::Connection, ErrorReply> {
+pub(crate) async fn connect_bus(address: Option<&str>) -> Result<zbus::Connection, ErrorReply> {
     let conn = match address {
         None => zbus::Connection::session().await,
         Some(addr) => match zbus::connection::Builder::address(addr) {

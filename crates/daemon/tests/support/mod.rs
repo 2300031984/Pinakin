@@ -1,4 +1,5 @@
-//! Test support: a private D-Bus session bus and a mock Screenshot portal.
+//! Test support: a private D-Bus session bus and a mock portal with the
+//! Screenshot and ScreenCast interfaces.
 //!
 //! Shared by the daemon tests and the CLI tests (included there by path).
 
@@ -174,10 +175,192 @@ impl MockScreenshot {
     }
 }
 
+/// How the mock ScreenCast portal answers `Start`.
+#[derive(Debug, Clone)]
+pub enum Cast {
+    /// Share one monitor stream with these properties.
+    Share {
+        position: Option<(i32, i32)>,
+        size: Option<(i32, i32)>,
+    },
+    /// Answer `Start` with this non-zero code (1 = cancelled, 2 = other).
+    Code(u32),
+}
+
+impl Cast {
+    pub fn monitor(x: i32, y: i32, w: i32, h: i32) -> Cast {
+        Cast::Share { position: Some((x, y)), size: Some((w, h)) }
+    }
+}
+
+/// (types, multiple, persist_mode) passed to SelectSources.
+pub type SelectOptions = (Option<u32>, Option<bool>, Option<u32>);
+
+#[derive(Default)]
+pub struct CastStats {
+    /// Method names, in call order.
+    pub calls: Mutex<Vec<String>>,
+    /// The `restore_token` passed to each SelectSources call.
+    pub restore_tokens: Mutex<Vec<Option<String>>>,
+    /// (types, multiple, persist_mode) of each SelectSources call.
+    pub selects: Mutex<Vec<SelectOptions>>,
+    /// Session paths created, and the ones closed by the client.
+    pub sessions: Mutex<Vec<String>>,
+    pub closed: Mutex<Vec<String>>,
+    tokens_issued: AtomicUsize,
+}
+
+fn request_path_for(header: &Header<'_>, options: &HashMap<String, OwnedValue>) -> zbus::fdo::Result<String> {
+    let token = options
+        .get("handle_token")
+        .and_then(|v| <&str>::try_from(v).ok())
+        .ok_or_else(|| zbus::fdo::Error::InvalidArgs("handle_token missing".into()))?;
+    let sender = header.sender().unwrap().as_str().to_owned();
+    Ok(pinakin_core::portal::request_path(&sender, token))
+}
+
+/// Emits `Response(code, results)` on `path` after `delay`.
+fn respond_later(
+    conn: &zbus::Connection,
+    path: String,
+    delay: Duration,
+    code: u32,
+    results: HashMap<String, OwnedValue>,
+) {
+    let conn = conn.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        conn.emit_signal(
+            None::<&str>,
+            path.as_str(),
+            "org.freedesktop.portal.Request",
+            "Response",
+            &(code, results),
+        )
+        .await
+        .unwrap();
+    });
+}
+
+fn owned(v: Value<'_>) -> OwnedValue {
+    v.try_to_owned().unwrap()
+}
+
+struct MockSession {
+    path: String,
+    stats: Arc<CastStats>,
+}
+
+#[zbus::interface(name = "org.freedesktop.portal.Session")]
+impl MockSession {
+    async fn close(&self) {
+        self.stats.closed.lock().unwrap().push(self.path.clone());
+    }
+}
+
+struct MockScreenCast {
+    cast: Cast,
+    delay: Duration,
+    stats: Arc<CastStats>,
+}
+
+#[zbus::interface(name = "org.freedesktop.portal.ScreenCast")]
+impl MockScreenCast {
+    async fn create_session(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        options: HashMap<String, OwnedValue>,
+    ) -> zbus::fdo::Result<OwnedObjectPath> {
+        self.stats.calls.lock().unwrap().push("CreateSession".into());
+        let path = request_path_for(&header, &options)?;
+        let session_token = options
+            .get("session_handle_token")
+            .and_then(|v| <&str>::try_from(v).ok())
+            .ok_or_else(|| zbus::fdo::Error::InvalidArgs("session_handle_token missing".into()))?;
+        let sender = header.sender().unwrap().as_str().trim_start_matches(':').replace('.', "_");
+        let session = format!("/org/freedesktop/portal/desktop/session/{sender}/{session_token}");
+        conn.object_server()
+            .at(session.as_str(), MockSession { path: session.clone(), stats: self.stats.clone() })
+            .await?;
+        self.stats.sessions.lock().unwrap().push(session.clone());
+
+        let mut results = HashMap::new();
+        results.insert("session_handle".to_owned(), owned(Value::from(session.as_str())));
+        respond_later(conn, path.clone(), self.delay, 0, results);
+        Ok(OwnedObjectPath::try_from(path).unwrap())
+    }
+
+    async fn select_sources(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        _session: OwnedObjectPath,
+        options: HashMap<String, OwnedValue>,
+    ) -> zbus::fdo::Result<OwnedObjectPath> {
+        self.stats.calls.lock().unwrap().push("SelectSources".into());
+        let token = options.get("restore_token").and_then(|v| <&str>::try_from(v).ok()).map(str::to_owned);
+        self.stats.restore_tokens.lock().unwrap().push(token);
+        let get_u32 = |k: &str| options.get(k).and_then(|v| u32::try_from(v).ok());
+        let multiple = options.get("multiple").and_then(|v| bool::try_from(v).ok());
+        self.stats.selects.lock().unwrap().push((get_u32("types"), multiple, get_u32("persist_mode")));
+        let path = request_path_for(&header, &options)?;
+        respond_later(conn, path.clone(), self.delay, 0, HashMap::new());
+        Ok(OwnedObjectPath::try_from(path).unwrap())
+    }
+
+    async fn start(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        _session: OwnedObjectPath,
+        _parent_window: String,
+        options: HashMap<String, OwnedValue>,
+    ) -> zbus::fdo::Result<OwnedObjectPath> {
+        self.stats.calls.lock().unwrap().push("Start".into());
+        let path = request_path_for(&header, &options)?;
+        match &self.cast {
+            Cast::Code(code) => respond_later(conn, path.clone(), self.delay, *code, HashMap::new()),
+            Cast::Share { position, size } => {
+                let mut props: HashMap<&str, Value<'_>> = HashMap::new();
+                if let Some(p) = position {
+                    props.insert("position", Value::from(*p));
+                }
+                if let Some(s) = size {
+                    props.insert("size", Value::from(*s));
+                }
+                props.insert("source_type", Value::from(1u32));
+                let n = self.stats.tokens_issued.fetch_add(1, Ordering::SeqCst) + 1;
+                let mut results = HashMap::new();
+                results.insert("streams".to_owned(), owned(Value::from(vec![(42u32, props)])));
+                results.insert("restore_token".to_owned(), owned(Value::from(format!("token-{n}"))));
+                respond_later(conn, path.clone(), self.delay, 0, results);
+            }
+        }
+        Ok(OwnedObjectPath::try_from(path).unwrap())
+    }
+
+    async fn open_pipe_wire_remote(
+        &self,
+        _session: OwnedObjectPath,
+        _options: HashMap<String, OwnedValue>,
+    ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
+        self.stats.calls.lock().unwrap().push("OpenPipeWireRemote".into());
+        let file = std::fs::File::open("/dev/null").unwrap();
+        Ok(std::os::fd::OwnedFd::from(file).into())
+    }
+
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        5
+    }
+}
+
 /// A running mock portal, owning `org.freedesktop.portal.Desktop` on a bus.
 pub struct MockPortal {
-    _conn: zbus::Connection,
+    conn: zbus::Connection,
     pub stats: Arc<Stats>,
+    pub cast: Arc<CastStats>,
     pub out_dir: PathBuf,
 }
 
@@ -193,7 +376,24 @@ impl MockPortal {
         out_dir: &Path,
         delay: Duration,
     ) -> Self {
+        Self::start_full(bus, reply, Cast::monitor(0, 0, 320, 200), out_dir, delay).await
+    }
+
+    /// A portal whose ScreenCast `Start` answers with `cast`.
+    pub async fn with_cast(bus: &PrivateBus, cast: Cast, out_dir: &Path) -> Self {
+        let reply = Reply::Success { width: 320, height: 200 };
+        Self::start_full(bus, reply, cast, out_dir, Duration::from_millis(20)).await
+    }
+
+    pub async fn start_full(
+        bus: &PrivateBus,
+        reply: Reply,
+        cast: Cast,
+        out_dir: &Path,
+        delay: Duration,
+    ) -> Self {
         let stats = Arc::new(Stats::default());
+        let cast_stats = Arc::new(CastStats::default());
         let conn = zbus::connection::Builder::address(bus.address.as_str())
             .unwrap()
             .name("org.freedesktop.portal.Desktop")
@@ -209,10 +409,39 @@ impl MockPortal {
                 },
             )
             .unwrap()
+            .serve_at(
+                "/org/freedesktop/portal/desktop",
+                MockScreenCast { cast, delay, stats: cast_stats.clone() },
+            )
+            .unwrap()
             .build()
             .await
             .unwrap();
-        MockPortal { _conn: conn, stats, out_dir: out_dir.to_owned() }
+        MockPortal { conn, stats, cast: cast_stats, out_dir: out_dir.to_owned() }
+    }
+
+    /// Emits `Closed` on every session, as when the compositor goes away.
+    pub async fn close_sessions(&self) {
+        let sessions = self.cast.sessions.lock().unwrap().clone();
+        for path in sessions {
+            let details: HashMap<&str, Value<'_>> = HashMap::new();
+            self.conn
+                .emit_signal(None::<&str>, path.as_str(), "org.freedesktop.portal.Session", "Closed", &(details,))
+                .await
+                .unwrap();
+        }
+    }
+
+    pub fn cast_calls(&self) -> Vec<String> {
+        self.cast.calls.lock().unwrap().clone()
+    }
+
+    pub fn restore_tokens_seen(&self) -> Vec<Option<String>> {
+        self.cast.restore_tokens.lock().unwrap().clone()
+    }
+
+    pub fn closed_sessions(&self) -> usize {
+        self.cast.closed.lock().unwrap().len()
     }
 
     pub fn calls(&self) -> Vec<(String, Option<bool>)> {

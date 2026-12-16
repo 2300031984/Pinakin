@@ -9,19 +9,19 @@ pub enum Error {
     #[error("no D-Bus session bus: {0}")]
     NoSessionBus(String),
 
-    #[error("screenshot portal is not available: {0}")]
+    #[error("the desktop portal is not available: {0}")]
     PortalUnavailable(String),
 
-    #[error("the screenshot request was cancelled")]
+    #[error("the portal request was cancelled")]
     PortalCancelled,
 
     #[error(
-        "the screenshot portal denied or failed the request; check that a portal backend \
-         with Screenshot support is installed and that access is allowed"
+        "the portal denied or failed the request; check that a portal backend for your \
+         compositor is installed and that access is allowed"
     )]
     PortalDenied,
 
-    #[error("the screenshot portal did not answer within {0} s")]
+    #[error("the portal did not answer within {0} s")]
     PortalTimeout(u64),
 
     #[error("unexpected portal response: {0}")]
@@ -44,6 +44,12 @@ pub enum Error {
 
     #[error("could not determine an output folder (no picture or home directory)")]
     NoOutputDir,
+
+    #[error("no usable H.264 encoder: {0}")]
+    EncoderUnavailable(String),
+
+    #[error("recording failed: {0}")]
+    RecordingFailed(String),
 
     #[error("{context}: {source}")]
     Io {
@@ -69,6 +75,8 @@ impl Error {
             Error::ConfigInvalid { .. } => "config_invalid",
             Error::Image(_) => "image_error",
             Error::NoOutputDir => "no_output_dir",
+            Error::EncoderUnavailable(_) => "encoder_unavailable",
+            Error::RecordingFailed(_) => "recording_failed",
             Error::Io { .. } => "io",
         }
     }

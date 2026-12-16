@@ -2,7 +2,7 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestone M1 (core screenshot) is merged to `main`. M2 (daemon and IPC) is next. See [review.md](review.md) for the full plan.
+> **Status:** early development. Milestones M1 (core screenshot) and M2 (daemon and IPC) are merged to `main`. M3 (recording) is in review. See [review.md](review.md) for the full plan.
 
 ## Features (planned for v1)
 
@@ -56,12 +56,14 @@ install -Dm755 target/release/pinakin ~/.local/bin/pinakin
 ```sh
 pinakin shot        # take a screenshot
 pinakin toggle      # start or stop a recording   (M3)
-pinakin daemon      # run the background service  (M2)
+pinakin daemon      # run the background service
 pinakin mcp         # run the MCP server for agents (M4)
 pinakin status      # show daemon and recording state
 ```
 
 Commands marked with a milestone are not available until that milestone is merged.
+
+`shot` and `toggle` take `--display NAME` or `--region X,Y,W,H` (compositor coordinates). `toggle` also takes `--fps N` (1 to 120). Without `--display` or `--region`, `toggle` records the monitor you choose in the portal dialog. After the first time, Pinakin remembers your choice and skips the dialog. Recordings are saved as MP4 (H.264) in `~/Videos/Pinakin/`.
 
 ### Keyboard shortcuts
 
@@ -189,8 +191,8 @@ pinakin/
 ## Roadmap
 
 - [x] M1: core screenshot (merged to `main`)
-- [ ] M2: daemon and IPC
-- [ ] M3: recording
+- [x] M2: daemon and IPC (merged to `main`)
+- [ ] M3: recording (in review)
 - [ ] M4: MCP server
 - [ ] M5: consent, privacy, audit
 - [ ] M6: UI
