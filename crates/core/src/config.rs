@@ -125,12 +125,20 @@ fn de_dir<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<PathBuf, D::Er
     Ok(path)
 }
 
-fn de_fps<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<u32, D::Error> {
-    let fps = u32::deserialize(d)?;
-    if fps == 0 {
-        return Err(serde::de::Error::custom("fps must be at least 1"));
+/// Highest recording frame rate accepted.
+pub const MAX_FPS: u32 = 120;
+
+/// Checks a recording frame rate: 1 to [`MAX_FPS`].
+pub fn check_fps(fps: u32) -> std::result::Result<u32, String> {
+    if (1..=MAX_FPS).contains(&fps) {
+        Ok(fps)
+    } else {
+        Err(format!("fps must be between 1 and {MAX_FPS}, got {fps}"))
     }
-    Ok(fps)
+}
+
+fn de_fps<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<u32, D::Error> {
+    check_fps(u32::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
 impl Config {
@@ -232,6 +240,7 @@ audit_log_days = 7
             "[output]\nscreenshot_format = \"gif\"",
             "[output]\nscreenshot_dir = \"relative/dir\"",
             "[recording]\nfps = 0",
+            "[recording]\nfps = 121",
             "[privacy]\nagent_approval = \"sometimes\"",
             "not toml",
         ] {

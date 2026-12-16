@@ -90,9 +90,89 @@ A full-screen PNG keeps the portal's exact bytes. A crop, a JPEG, or a portal im
 ### D25. Minimum Rust version 1.89
 `File::try_lock`, used for the single-instance lock, is stable from 1.89.
 
+## M3
+
+### D26. Full-screen recording means one monitor (resolves 5.2 vs section 10)
+Section 5.2 allows full-screen recording, and section 10 rules out recording several displays at once. Decided by the user on 2026-12-16: without `--display` or `--region`, the user picks one monitor in the portal dialog. The portal is asked for monitors only (`types = 1`, `multiple = false`). Windows are not offered (R4).
+
+### D27. Restore tokens are built in M3 (5.4)
+Decided by the user on 2026-12-16. Sessions ask for `persist_mode = 2` (until revoked). The token from `Start` is saved, and passed to the next `SelectSources` so the picker is skipped.
+- **Location:** `$XDG_STATE_HOME/pinakin/restore-tokens.json`, normally `~/.local/state/pinakin/`, mode `0600`, written atomically.
+- **Keys:** one token per display name, plus `"*"` for "the user picks". A `--display B` recording never reuses the token for `A`.
+- **Bad tokens:** an unreadable file means no tokens. Tokens are a convenience, so file errors are logged, not returned.
+
+### D28. The shared monitor is checked against the one requested
+With `--display` or `--region`, the stream's `position` and `size` must match the monitor's logical rectangle. Properties the portal doesn't report aren't checked. On a mismatch the session is closed, that display's token is dropped, and the error is `wrong_source`. The next attempt shows the picker again.
+
+### D29. One recording at a time
+A second `record_start` gets `already_recording`. `record_stop` without a recording gets `not_recording`, and with another id gets `unknown_recording`. The recording id is the file name without `.mp4`, e.g. `pinakin-2026-12-16_21-29-33`, so ids are unique wherever file names are (D6).
+
+### D30. IPC: `record_start`, `record_stop`, and recordings in `status`
+- `{"cmd":"record_start","display"?,"region"?,"fps"?,"dir"?}` replies `{"ok":{"kind":"recording_started","id","path","fps","elapsed_secs"}}`.
+- `{"cmd":"record_stop","id"?}` replies `{"ok":{"kind":"recording_saved","id","path","duration_secs","size_bytes"}}`.
+- `status` gains `recordings`, a list of active recordings with elapsed time.
+
+There is no separate `record_status` command. The MCP `record_status` tool (M4) can read `status`.
+
+### D31. `pinakin toggle` tries to start, and stops on `already_recording`
+This needs no extra IPC command. A recording that ended on its own (D34) is reported by the next stop, so a toggle after the compositor closed the stream still prints the saved file. Output: `recording started: <path>`, then `recording saved: <path> (<secs> s, <bytes> bytes)`. `toggle` takes `--display`, `--region`, `--fps` and `--dir`, which only matter when starting.
+
+### D32. Regions must lie inside one monitor; the crop happens in GStreamer
+A region is recorded from the monitor that contains it, so a region across two monitors gets `invalid_region` (section 10 excludes multi-monitor recording). The crop is computed from the stream's real pixel size when its caps arrive, so HiDPI streams crop correctly. Every frame is trimmed to even width and height, which H.264 4:2:0 needs.
+
+### D33. Encoders: VA-API first, x264 as the fallback (5.2, R5)
+- **Order:** `vah264enc`, then `vah264lpenc`, then `x264enc`. The first one that encodes a 3-frame test clip is used for the life of the daemon. `openh264enc` isn't used, because 5.2 names x264 as the fallback. If none works, the error is `encoder_unavailable`.
+- **Bitrate:** 8000 kbit/s at 30 fps, scaled with fps and kept between 2000 and 50000. A keyframe every 2 s.
+- **x264 settings:** `speed-preset=veryfast`, `tune=zerolatency`.
+
+### D34. A recording finishes cleanly in every case (5.2)
+To finish, EOS is sent into the queue right after the source, so `mp4mux` writes its index. The triggers are:
+- `record_stop` or `toggle`
+- daemon shutdown on SIGINT, SIGTERM or SIGHUP
+- the portal's `Session.Closed` signal, which is what a compositor exit looks like
+- an error from the PipeWire source
+
+A source that sends EOS itself is finished as well. The pipeline gets 10 s to write the file. If anything fails, the partial file is deleted and the error is `recording_failed`. That includes stopping before the first frame, which reports "no frames were received".
+
+### D35. Constant frame rate
+`pipewiresrc` timestamps frames as they arrive (`do-timestamp`), and resends the last frame every second while the screen is still (`keepalive-time=1000`). `videorate` then produces exactly `fps` frames per second, so the file plays at real speed. The reported duration runs from the first frame to the stop.
+
+### D36. Frame rate is 1 to 120
+Both the config (`[recording] fps`) and requests are checked. A value outside the range gives `config_invalid` or `invalid_request`, and the CLI rejects it before calling the daemon.
+
+### D37. The cursor is not requested
+`cursor_mode` is left at the portal default (hidden). Section 10 excludes drawing a cursor overlay; the compositor-embedded cursor is a separate question, listed as O8.
+
+### D38. Test seams for recording are constructor options (as D17)
+- **`Options.video_source`:** `PipeWire` in the real daemon. Tests use `TestPattern`, which still runs the whole portal flow (session, token, PipeWire remote) and records a moving test pattern of the stream's size, optionally ending after N frames.
+- **`Options.restore_tokens`:** the token file path.
+- **Mock portal:** the shared mock implements ScreenCast and Session, including the `Closed` signal.
+- **Tool checks:** recording tests check files with `ffprobe` (R15) and need it installed, as they need `dbus-daemon`.
+
+### D39. Portal error messages are generic
+Screenshot and ScreenCast share the portal errors, so their messages no longer say "screenshot". The codes are unchanged.
+
+New error codes: `already_recording`, `not_recording`, `unknown_recording`, `wrong_source`, `encoder_unavailable`, `recording_failed`.
+
 ## Open issues
 
-- **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. Each milestone also needs COSMIC.
+- **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
 - **O2. An auto-started daemon's logs are discarded.** Its stderr is closed (D15), so logs are lost until the systemd unit in M7 sends them to the journal. Run `pinakin daemon --verbose` by hand to debug.
 - **O3. Mixed-scale monitors are untested.** D21 assumes one scale across the portal image. This needs a two-monitor check with different scales.
 - **O4. The monitor layout is read per request, not cached.** The Wayland query runs for each display or region capture. That's cheap and always current. Revisit only if it shows up in profiles.
+- **O5. M3 is not yet checked on a real screen.** On niri, `pinakin toggle` reached the portal's picker dialog (CreateSession and SelectSources succeeded), but nobody was there to choose a monitor, so it timed out. The exit criterion (a 60 s recording plays at the correct speed) must be run by hand on niri, Hyprland and COSMIC. See "Manual M3 check" below.
+- **O6. The 30 s portal timeout (R8) includes time spent in the picker.** Someone who takes longer than 30 s to choose a monitor gets `portal_timeout`. Options: a longer timeout for `ScreenCast.Start` only, or none for that step. This needs a decision.
+- **O7. CPU use is not measured yet (section 6).** Method: record 60 s of 1080p30 with a changing screen, and run `pidstat -u -p $(cat $XDG_RUNTIME_DIR/pinakin/daemon.lock) 1 60` alongside it. Report the average `%CPU` (100% = one core) and the encoder used (logged at `info`). The target is under 15% with hardware encoding.
+- **O8. The cursor is not in recordings (D37).** Asking the portal for an embedded cursor (`cursor_mode = 2`) is a one-line change if it's wanted. Section 10 only excludes a cursor overlay drawn by Pinakin.
+- **O9. A killed daemon leaves an unplayable file.** SIGKILL or a power cut skip D34, so `mp4mux` never writes its index. Fragmented MP4 would avoid this, but isn't needed by section 5.2's cases.
+
+## Manual M3 check
+
+Run this on each compositor:
+
+1. `pinakin toggle`, then choose a monitor in the dialog. It prints `recording started: <path>`.
+2. Play a video or move windows for 60 s, timed with a stopwatch.
+3. `pinakin toggle`. It prints `recording saved: <path> (60.x s, ...)`.
+4. `ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames:format=duration -of default=nw=1 <path>`: the duration should be 60 ± 0.5 s and the frames about 1800 at 30 fps.
+5. Play the file and check that motion runs at real speed.
+6. Run `pinakin toggle` again. No dialog should appear (restore token), and the second recording should start straight away.

@@ -1,5 +1,5 @@
-//! Pinakin core: capture through xdg-desktop-portal, display layout, image
-//! output, configuration, and paths.
+//! Pinakin core: capture through xdg-desktop-portal, recording with
+//! GStreamer, display layout, image output, configuration, and paths.
 
 pub mod config;
 pub mod displays;
@@ -7,6 +7,8 @@ pub mod error;
 pub mod geometry;
 pub mod paths;
 pub mod portal;
+pub mod recorder;
+pub mod screencast;
 pub mod screenshot;
 
 pub use config::{Config, ImageFormat};

@@ -17,6 +17,8 @@ pub const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 pub enum Request {
     Screenshot(ScreenshotArgs),
     Status,
+    RecordStart(RecordArgs),
+    RecordStop(StopArgs),
 }
 
 /// Arguments for a screenshot. Unset fields use the config file.
@@ -32,6 +34,31 @@ pub struct ScreenshotArgs {
     pub dir: Option<PathBuf>,
 }
 
+/// Arguments for starting a recording. Unset fields use the config file.
+/// With neither `display` nor `region`, the user picks the monitor in the
+/// portal dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RecordArgs {
+    /// One monitor, by connector name. Not combinable with `region`.
+    pub display: Option<String>,
+    /// A rectangle in logical coordinates, inside one monitor. Not
+    /// combinable with `display`.
+    pub region: Option<Rect>,
+    /// Frames per second, 1 to 120.
+    pub fps: Option<u32>,
+    /// Output folder, as an absolute path.
+    pub dir: Option<PathBuf>,
+}
+
+/// Arguments for stopping a recording.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StopArgs {
+    /// The recording to stop. `None` stops the active one.
+    pub id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
@@ -44,15 +71,40 @@ pub enum Response {
 pub enum Reply {
     Screenshot(Capture),
     Status(Status),
+    RecordingStarted(ActiveRecording),
+    RecordingSaved(SavedRecording),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     pub version: String,
     pub pid: u32,
     pub uptime_secs: u64,
     /// Screenshot requests running or waiting for their turn.
     pub captures_pending: usize,
+    /// Recordings in progress (at most one).
+    #[serde(default)]
+    pub recordings: Vec<ActiveRecording>,
+}
+
+/// A recording in progress.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActiveRecording {
+    /// Stable id: the file name without its extension.
+    pub id: String,
+    pub path: PathBuf,
+    pub fps: u32,
+    /// Seconds since the recording started.
+    pub elapsed_secs: f64,
+}
+
+/// A finished recording.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedRecording {
+    pub id: String,
+    pub path: PathBuf,
+    pub duration_secs: f64,
+    pub size_bytes: u64,
 }
 
 /// A structured error: `code` is stable and machine-readable.
@@ -100,6 +152,27 @@ mod tests {
             })
         );
         assert_eq!(serde_json::to_value(Request::Status).unwrap(), json!({"cmd": "status"}));
+        assert_eq!(
+            serde_json::to_value(Request::RecordStart(RecordArgs {
+                fps: Some(60),
+                ..Default::default()
+            }))
+            .unwrap(),
+            json!({"cmd": "record_start", "display": null, "region": null, "fps": 60, "dir": null})
+        );
+        assert_eq!(
+            serde_json::to_value(Request::RecordStop(StopArgs { id: Some("r".into()) })).unwrap(),
+            json!({"cmd": "record_stop", "id": "r"})
+        );
+    }
+
+    #[test]
+    fn record_fields_are_optional() {
+        let req: Request = serde_json::from_str(r#"{"cmd":"record_start"}"#).unwrap();
+        assert_eq!(req, Request::RecordStart(RecordArgs::default()));
+        let req: Request = serde_json::from_str(r#"{"cmd":"record_stop"}"#).unwrap();
+        assert_eq!(req, Request::RecordStop(StopArgs::default()));
+        assert!(serde_json::from_str::<Request>(r#"{"cmd":"record_start","audio":true}"#).is_err());
     }
 
     #[test]
@@ -121,6 +194,12 @@ mod tests {
             pid: 7,
             uptime_secs: 3,
             captures_pending: 0,
+            recordings: vec![ActiveRecording {
+                id: "pinakin-x".into(),
+                path: "/v/pinakin-x.mp4".into(),
+                fps: 30,
+                elapsed_secs: 1.5,
+            }],
         }));
         let err = Response::Error(ErrorReply::new("portal_timeout", "slow"));
         for r in [ok, err] {

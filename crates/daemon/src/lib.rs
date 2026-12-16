@@ -1,10 +1,11 @@
-//! Pinakin daemon: owns portal access and serves clients over a Unix socket
+//! Pinakin daemon: owns portal access and recordings, and serves clients over a Unix socket
 //! in `$XDG_RUNTIME_DIR/pinakin/`.
 
 use std::path::{Path, PathBuf};
 
 pub mod client;
 pub mod protocol;
+pub mod recording;
 pub mod server;
 
 /// `$XDG_RUNTIME_DIR/pinakin`, or `None` when `XDG_RUNTIME_DIR` is unset.

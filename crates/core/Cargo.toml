@@ -18,6 +18,8 @@ wayland-client.workspace = true
 wayland-protocols.workspace = true
 tracing.workspace = true
 futures-util.workspace = true
+gstreamer.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

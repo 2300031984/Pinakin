@@ -1,4 +1,4 @@
-//! Minimal client for `org.freedesktop.portal.Screenshot`.
+//! Shared plumbing for xdg-desktop-portal requests, and the Screenshot call.
 //!
 //! Portal calls are asynchronous: the method returns a request handle, and the
 //! result arrives as a `Response` signal on `org.freedesktop.portal.Request` at
@@ -6,6 +6,7 @@
 //! the portal spec requires, to avoid missing a fast response.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -24,6 +25,9 @@ pub const REQUEST_INTERFACE: &str = "org.freedesktop.portal.Request";
 const RESPONSE_SUCCESS: u32 = 0;
 const RESPONSE_CANCELLED: u32 = 1;
 
+/// The `results` dictionary of a successful portal `Response`.
+pub type Results = HashMap<String, OwnedValue>;
+
 /// Connects to the user's session bus.
 pub async fn session_bus() -> Result<Connection> {
     Connection::session()
@@ -37,7 +41,8 @@ pub fn request_path(unique_name: &str, token: &str) -> String {
     format!("{PORTAL_OBJECT_PATH}/request/{sender}/{token}")
 }
 
-fn new_token() -> String {
+/// A fresh token, valid as an object path element.
+pub(crate) fn new_token() -> String {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     format!(
         "pinakin_{}_{}",
@@ -46,12 +51,17 @@ fn new_token() -> String {
     )
 }
 
-/// Asks the portal for a non-interactive full screenshot and returns the URI
-/// of the image file the portal wrote.
+/// Makes one portal request and waits for its `Response`.
 ///
-/// If the portal has not answered within `timeout`, the request is closed and
-/// [`Error::PortalTimeout`] is returned.
-pub async fn screenshot_uri(conn: &Connection, timeout: Duration) -> Result<String> {
+/// `call` receives the `handle_token` to put in the method's options, makes
+/// the method call, and returns the request handle. If no response arrives
+/// within `timeout`, the request is closed and [`Error::PortalTimeout`] is
+/// returned.
+pub(crate) async fn request<F, Fut>(conn: &Connection, timeout: Duration, call: F) -> Result<Results>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<OwnedObjectPath>>,
+{
     let unique = conn
         .unique_name()
         .ok_or_else(|| Error::PortalProtocol("connection has no unique name".into()))?
@@ -59,32 +69,26 @@ pub async fn screenshot_uri(conn: &Connection, timeout: Duration) -> Result<Stri
     let token = new_token();
     let expected = request_path(&unique, &token);
 
-    match tokio::time::timeout(timeout, request_screenshot(conn, &token, &expected)).await {
+    match tokio::time::timeout(timeout, await_response(conn, token, &expected, call)).await {
         Ok(result) => result,
         Err(_) => {
             tracing::warn!(request = %expected, "portal request timed out; closing it");
-            close_request(conn, &expected).await;
+            close_object(conn, &expected, REQUEST_INTERFACE).await;
             Err(Error::PortalTimeout(timeout.as_secs()))
         }
     }
 }
 
-/// Best-effort `Request.Close`, so the portal drops a request we gave up on.
-async fn close_request(conn: &Connection, path: &str) {
-    let close = async {
-        let proxy = zbus::Proxy::new(conn, PORTAL_BUS_NAME, path, REQUEST_INTERFACE).await?;
-        proxy.call_method("Close", &()).await?;
-        Ok::<_, zbus::Error>(())
-    };
-    match tokio::time::timeout(Duration::from_secs(1), close).await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::debug!(error = %e, "closing portal request failed"),
-        Err(_) => tracing::debug!("closing portal request timed out"),
-    }
-}
-
-async fn request_screenshot(conn: &Connection, token: &str, expected: &str) -> Result<String> {
-
+async fn await_response<F, Fut>(
+    conn: &Connection,
+    token: String,
+    expected: &str,
+    call: F,
+) -> Result<Results>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<OwnedObjectPath>>,
+{
     let request = zbus::Proxy::new(conn, PORTAL_BUS_NAME, expected, REQUEST_INTERFACE)
         .await
         .map_err(|e| Error::PortalProtocol(e.to_string()))?;
@@ -93,21 +97,7 @@ async fn request_screenshot(conn: &Connection, token: &str, expected: &str) -> R
         .await
         .map_err(|e| Error::PortalProtocol(e.to_string()))?;
 
-    let screenshot = zbus::Proxy::new(conn, PORTAL_BUS_NAME, PORTAL_OBJECT_PATH, SCREENSHOT_INTERFACE)
-        .await
-        .map_err(|e| Error::PortalUnavailable(e.to_string()))?;
-
-    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
-    options.insert("handle_token", Value::from(token));
-    options.insert("interactive", Value::from(false));
-    options.insert("modal", Value::from(false));
-
-    tracing::debug!(request = %expected, "calling Screenshot portal");
-    let handle: OwnedObjectPath = screenshot
-        .call("Screenshot", &("", options))
-        .await
-        .map_err(|e| Error::PortalUnavailable(e.to_string()))?;
-
+    let handle = call(token).await?;
     if handle.as_str() != expected {
         // Portals older than version 0.9 do not honour handle_token.
         return Err(Error::PortalProtocol(format!(
@@ -120,17 +110,57 @@ async fn request_screenshot(conn: &Connection, token: &str, expected: &str) -> R
         .next()
         .await
         .ok_or_else(|| Error::PortalProtocol("response stream ended".into()))?;
-    let (code, results): (u32, HashMap<String, OwnedValue>) = msg
+    let (code, results): (u32, Results) = msg
         .body()
         .deserialize()
         .map_err(|e| Error::PortalProtocol(e.to_string()))?;
 
-    tracing::debug!(code, "portal responded");
+    tracing::debug!(code, request = %expected, "portal responded");
     match code {
-        RESPONSE_SUCCESS => {}
-        RESPONSE_CANCELLED => return Err(Error::PortalCancelled),
-        _ => return Err(Error::PortalDenied),
+        RESPONSE_SUCCESS => Ok(results),
+        RESPONSE_CANCELLED => Err(Error::PortalCancelled),
+        _ => Err(Error::PortalDenied),
     }
+}
+
+/// Best-effort `Close` on a portal request or session object, waiting at most
+/// one second.
+pub(crate) async fn close_object(conn: &Connection, path: &str, interface: &str) {
+    let close = async {
+        let proxy = zbus::Proxy::new(conn, PORTAL_BUS_NAME, path, interface).await?;
+        proxy.call_method("Close", &()).await?;
+        Ok::<_, zbus::Error>(())
+    };
+    match tokio::time::timeout(Duration::from_secs(1), close).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::debug!(error = %e, %path, "closing portal object failed"),
+        Err(_) => tracing::debug!(%path, "closing portal object timed out"),
+    }
+}
+
+/// A proxy for a method on the main portal object.
+pub(crate) async fn portal_proxy<'a>(conn: &Connection, interface: &'a str) -> Result<zbus::Proxy<'a>> {
+    zbus::Proxy::new(conn, PORTAL_BUS_NAME, PORTAL_OBJECT_PATH, interface)
+        .await
+        .map_err(|e| Error::PortalUnavailable(e.to_string()))
+}
+
+/// Asks the portal for a non-interactive full screenshot and returns the URI
+/// of the image file the portal wrote.
+pub async fn screenshot_uri(conn: &Connection, timeout: Duration) -> Result<String> {
+    let results = request(conn, timeout, |token| async move {
+        let screenshot = portal_proxy(conn, SCREENSHOT_INTERFACE).await?;
+        let mut options: HashMap<&str, Value<'_>> = HashMap::new();
+        options.insert("handle_token", Value::from(token.as_str()));
+        options.insert("interactive", Value::from(false));
+        options.insert("modal", Value::from(false));
+        tracing::debug!("calling Screenshot portal");
+        screenshot
+            .call("Screenshot", &("", options))
+            .await
+            .map_err(|e| Error::PortalUnavailable(e.to_string()))
+    })
+    .await?;
 
     let uri = results
         .get("uri")

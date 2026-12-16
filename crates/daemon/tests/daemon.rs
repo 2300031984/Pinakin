@@ -9,9 +9,13 @@ use std::time::{Duration, Instant};
 
 use pinakin_core::{Capture, Display, ImageFormat, Rect};
 use pinakin_daemon::client;
-use pinakin_daemon::protocol::{Reply, Request, Response, ScreenshotArgs, Status};
+use pinakin_daemon::protocol::{
+    ActiveRecording, RecordArgs, Reply, Request, Response, SavedRecording, ScreenshotArgs, Status,
+    StopArgs,
+};
+use pinakin_daemon::recording::VideoSource;
 use pinakin_daemon::server::{self, Options, Started};
-use support::{MockPortal, PrivateBus, Reply as Portal, mock_pixel};
+use support::{Cast, MockPortal, PrivateBus, Reply as Portal, mock_pixel};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::oneshot;
 
@@ -20,6 +24,8 @@ struct TestDaemon {
     runtime_dir: PathBuf,
     config_path: PathBuf,
     shots: PathBuf,
+    videos: PathBuf,
+    tokens: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
     _tmp: tempfile::TempDir,
@@ -27,12 +33,28 @@ struct TestDaemon {
 
 impl TestDaemon {
     async fn start(bus: &PrivateBus, displays: Vec<Display>, timeout: Duration) -> Self {
+        let source = VideoSource::TestPattern { num_buffers: None };
+        Self::start_with(bus, displays, timeout, source).await
+    }
+
+    async fn start_with(
+        bus: &PrivateBus,
+        displays: Vec<Display>,
+        timeout: Duration,
+        video_source: VideoSource,
+    ) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let shots = tmp.path().join("shots");
+        let videos = tmp.path().join("videos");
+        let tokens = tmp.path().join("state/restore-tokens.json");
         let config_path = tmp.path().join("config.toml");
         std::fs::write(
             &config_path,
-            format!("[output]\nscreenshot_dir = \"{}\"\n", shots.display()),
+            format!(
+                "[output]\nscreenshot_dir = \"{}\"\nvideo_dir = \"{}\"\n",
+                shots.display(),
+                videos.display()
+            ),
         )
         .unwrap();
         let runtime_dir = tmp.path().join("run/pinakin");
@@ -42,6 +64,8 @@ impl TestDaemon {
             bus_address: Some(bus.address.clone()),
             portal_timeout: timeout,
             displays: Arc::new(displays),
+            video_source,
+            restore_tokens: Some(tokens.clone()),
         };
         let Started::Ready(daemon) = server::bind(opts).unwrap() else {
             panic!("a fresh runtime dir cannot have a daemon");
@@ -56,6 +80,8 @@ impl TestDaemon {
             runtime_dir,
             config_path,
             shots,
+            videos,
+            tokens,
             stop: Some(stop),
             task: Some(task),
             _tmp: tmp,
@@ -74,6 +100,32 @@ impl TestDaemon {
         }
     }
 
+    async fn record(&self, args: RecordArgs) -> Result<ActiveRecording, (String, String)> {
+        match self.call(Request::RecordStart(args)).await {
+            Response::Ok(Reply::RecordingStarted(r)) => Ok(r),
+            Response::Error(e) => Err((e.code, e.message)),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    async fn stop_recording(&self, id: Option<&str>) -> Result<SavedRecording, (String, String)> {
+        let args = StopArgs { id: id.map(str::to_owned) };
+        match self.call(Request::RecordStop(args)).await {
+            Response::Ok(Reply::RecordingSaved(r)) => Ok(r),
+            Response::Error(e) => Err((e.code, e.message)),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// Waits until no recording is active, for up to 10 s.
+    async fn wait_until_idle(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.status().await.recordings.is_empty() {
+            assert!(Instant::now() < deadline, "the recording did not end");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn status(&self) -> Status {
         match self.call(Request::Status).await {
             Response::Ok(Reply::Status(s)) => s,
@@ -82,6 +134,11 @@ impl TestDaemon {
     }
 
     async fn stop(mut self) {
+        self.shutdown().await;
+    }
+
+    /// Stops the daemon but keeps its files.
+    async fn shutdown(&mut self) {
         self.stop.take().unwrap().send(()).unwrap();
         self.task.take().unwrap().await.unwrap();
     }
@@ -363,6 +420,8 @@ async fn socket_is_user_only_and_single_instance() {
         bus_address: Some(bus.address.clone()),
         portal_timeout: TIMEOUT,
         displays: Arc::new(two_displays()),
+        video_source: VideoSource::TestPattern { num_buffers: None },
+        restore_tokens: None,
     })
     .unwrap();
     assert!(matches!(second, Started::AlreadyRunning));
@@ -389,6 +448,8 @@ async fn stale_socket_is_replaced() {
         bus_address: Some(bus.address.clone()),
         portal_timeout: TIMEOUT,
         displays: Arc::new(two_displays()),
+        video_source: VideoSource::TestPattern { num_buffers: None },
+        restore_tokens: None,
     })
     .unwrap() else {
         panic!("no daemon holds the lock");
@@ -405,4 +466,281 @@ async fn stale_socket_is_replaced() {
     }
     stop.send(()).unwrap();
     task.await.unwrap();
+}
+
+// ---------------------------------------------------------------- recording
+
+/// What `ffprobe` (a test-only tool, R15) says about a recording.
+#[derive(Debug)]
+struct Probe {
+    codec: String,
+    width: u64,
+    height: u64,
+    duration: f64,
+    frames: u64,
+}
+
+fn ffprobe(path: &Path) -> Probe {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-count_frames", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=codec_name,width,height,nb_read_frames:format=duration"])
+        .args(["-of", "json"])
+        .arg(path)
+        .output()
+        .expect("ffprobe must be installed to run recording tests (R15)");
+    assert!(out.status.success(), "ffprobe failed: {}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let stream = &v["streams"][0];
+    let num = |x: &serde_json::Value| -> f64 {
+        x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(f64::NAN)
+    };
+    Probe {
+        codec: stream["codec_name"].as_str().unwrap_or_default().to_owned(),
+        width: stream["width"].as_u64().unwrap_or(0),
+        height: stream["height"].as_u64().unwrap_or(0),
+        duration: num(&v["format"]["duration"]),
+        frames: num(&stream["nb_read_frames"]) as u64,
+    }
+}
+
+async fn cast_setup(cast: Cast) -> (PrivateBus, MockPortal, TestDaemon, tempfile::TempDir) {
+    let bus = PrivateBus::start();
+    let portal_dir = tempfile::tempdir().unwrap();
+    let portal = MockPortal::with_cast(&bus, cast, portal_dir.path()).await;
+    let daemon = TestDaemon::start(&bus, two_displays(), TIMEOUT).await;
+    (bus, portal, daemon, portal_dir)
+}
+
+/// Checks the file is an H.264 MP4 of `secs` seconds at `fps`.
+fn assert_plays(path: &Path, secs: f64, fps: u32) -> Probe {
+    let p = ffprobe(path);
+    assert_eq!(p.codec, "h264", "{p:?}");
+    assert!((p.duration - secs).abs() < 0.35, "file lasts {} s, expected {secs} s: {p:?}", p.duration);
+    let expected = secs * f64::from(fps);
+    let frames = p.frames as f64;
+    assert!((frames - expected).abs() <= expected * 0.1 + 2.0, "{} frames, expected ~{expected}: {p:?}", p.frames);
+    p
+}
+
+/// M3 exit criterion, against the mock portal: the file plays back at the
+/// wall-clock speed it was recorded at, with the requested frame rate.
+#[tokio::test(flavor = "multi_thread")]
+async fn recording_plays_back_at_the_right_speed() {
+    let (_bus, portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
+
+    let started = daemon.record(RecordArgs { fps: Some(30), ..Default::default() }).await.unwrap();
+    assert_eq!(started.path.parent().unwrap(), daemon.videos);
+    assert_eq!(started.path.extension().unwrap(), "mp4");
+    assert_eq!(started.id, started.path.file_stem().unwrap().to_str().unwrap());
+
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let s = daemon.status().await;
+    assert_eq!(s.recordings.len(), 1, "{s:?}");
+    assert_eq!(s.recordings[0].id, started.id);
+    assert!(s.recordings[0].elapsed_secs >= 1.0, "{s:?}");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    let saved = daemon.stop_recording(Some(&started.id)).await.unwrap();
+    assert_eq!(saved.path, started.path);
+    assert!((saved.duration_secs - 3.0).abs() < 0.5, "{saved:?}");
+    assert_eq!(saved.size_bytes, std::fs::metadata(&saved.path).unwrap().len());
+
+    let p = assert_plays(&saved.path, saved.duration_secs, 30);
+    assert_eq!((p.width, p.height), (320, 200));
+    assert!(daemon.status().await.recordings.is_empty());
+    assert_eq!(
+        portal.cast_calls(),
+        vec!["CreateSession", "SelectSources", "Start", "OpenPipeWireRemote"]
+    );
+    assert_eq!(portal.closed_sessions(), 1, "the session is closed after stopping");
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fps_comes_from_the_config_by_default() {
+    let (_bus, _portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
+    std::fs::write(
+        &daemon.config_path,
+        format!("[output]\nvideo_dir = \"{}\"\n[recording]\nfps = 10\n", daemon.videos.display()),
+    )
+    .unwrap();
+
+    let started = daemon.record(RecordArgs::default()).await.unwrap();
+    assert_eq!(started.fps, 10);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let saved = daemon.stop_recording(None).await.unwrap();
+    assert_plays(&saved.path, saved.duration_secs, 10);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_token_is_saved_and_reused() {
+    let (_bus, portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
+
+    for _ in 0..2 {
+        daemon.record(RecordArgs::default()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        daemon.stop_recording(None).await.unwrap();
+    }
+
+    assert_eq!(portal.restore_tokens_seen(), vec![None, Some("token-1".to_owned())]);
+    let selects = portal.cast.selects.lock().unwrap().clone();
+    assert_eq!(selects[0], (Some(1), Some(false), Some(2)), "one monitor, persistent");
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&daemon.tokens).unwrap()).unwrap();
+    assert_eq!(stored, serde_json::json!({"*": "token-2"}));
+    let mode = std::fs::metadata(&daemon.tokens).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn region_recording_is_cropped_inside_its_monitor() {
+    // The portal shares monitor B (100,0 100x100).
+    let (_bus, _portal, daemon, _p) = cast_setup(Cast::monitor(100, 0, 100, 100)).await;
+
+    let region = rect(110, 10, 50, 40);
+    daemon.record(RecordArgs { region: Some(region), ..Default::default() }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let saved = daemon.stop_recording(None).await.unwrap();
+
+    let p = ffprobe(&saved.path);
+    assert_eq!((p.width, p.height), (50, 40), "{p:?}");
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&daemon.tokens).unwrap()).unwrap();
+    assert_eq!(stored, serde_json::json!({"B": "token-1"}), "tokens are kept per monitor");
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_different_monitor_than_asked_is_refused() {
+    let (_bus, portal, daemon, _p) = cast_setup(Cast::monitor(100, 0, 100, 100)).await;
+    std::fs::create_dir_all(daemon.tokens.parent().unwrap()).unwrap();
+    std::fs::write(&daemon.tokens, r#"{"A": "stale"}"#).unwrap();
+
+    let (code, message) =
+        daemon.record(RecordArgs { display: Some("A".into()), ..Default::default() }).await.unwrap_err();
+
+    assert_eq!(code, "wrong_source", "{message}");
+    assert!(message.contains('A'), "{message}");
+    assert_eq!(portal.restore_tokens_seen(), vec![Some("stale".to_owned())]);
+    assert_eq!(std::fs::read_to_string(&daemon.tokens).unwrap().trim(), "{}", "the bad token is dropped");
+    assert_eq!(portal.closed_sessions(), 1);
+    assert_eq!(count_files(&daemon.videos), 0);
+    assert!(daemon.status().await.recordings.is_empty());
+
+    // The monitor that was shared works.
+    daemon.record(RecordArgs { display: Some("B".into()), ..Default::default() }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    daemon.stop_recording(None).await.unwrap();
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_recording_at_a_time() {
+    let (_bus, _portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
+
+    let (code, _) = daemon.stop_recording(None).await.unwrap_err();
+    assert_eq!(code, "not_recording");
+
+    let first = daemon.record(RecordArgs::default()).await.unwrap();
+    let (code, message) = daemon.record(RecordArgs::default()).await.unwrap_err();
+    assert_eq!(code, "already_recording");
+    assert!(message.contains(&first.id), "{message}");
+
+    let (code, _) = daemon.stop_recording(Some("nope")).await.unwrap_err();
+    assert_eq!(code, "unknown_recording");
+    assert_eq!(daemon.status().await.recordings.len(), 1, "a wrong id leaves it running");
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    daemon.stop_recording(Some(&first.id)).await.unwrap();
+    assert_eq!(count_files(&daemon.videos), 1);
+    daemon.stop().await;
+}
+
+/// Compositor exit: the portal closes the session; the file is finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn closed_session_finishes_the_file() {
+    let (_bus, portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
+
+    let started = daemon.record(RecordArgs::default()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    portal.close_sessions().await;
+    daemon.wait_until_idle().await;
+
+    // The result is still collected by the next stop.
+    let saved = daemon.stop_recording(None).await.unwrap();
+    assert_eq!(saved.path, started.path);
+    assert_plays(&saved.path, saved.duration_secs, 30);
+    daemon.stop().await;
+}
+
+/// The stream itself ends (as when PipeWire drops the node).
+#[tokio::test(flavor = "multi_thread")]
+async fn ended_stream_finishes_the_file() {
+    let bus = PrivateBus::start();
+    let portal_dir = tempfile::tempdir().unwrap();
+    let _portal = MockPortal::with_cast(&bus, Cast::monitor(0, 0, 320, 200), portal_dir.path()).await;
+    // 90 frames of a 60 fps source: 1.5 s.
+    let source = VideoSource::TestPattern { num_buffers: Some(90) };
+    let daemon = TestDaemon::start_with(&bus, two_displays(), TIMEOUT, source).await;
+
+    daemon.record(RecordArgs::default()).await.unwrap();
+    daemon.wait_until_idle().await;
+    let saved = daemon.stop_recording(None).await.unwrap();
+    assert_plays(&saved.path, 1.5, 30);
+
+    // A new recording can start afterwards.
+    daemon.record(RecordArgs::default()).await.unwrap();
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_shutdown_finishes_the_recording() {
+    let (_bus, portal, mut daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
+
+    let started = daemon.record(RecordArgs::default()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let socket = daemon.socket.clone();
+    daemon.shutdown().await;
+
+    assert!(!socket.exists());
+    let p = ffprobe(&started.path);
+    assert_eq!(p.codec, "h264");
+    assert!((p.duration - 1.5).abs() < 0.4, "{p:?}");
+    assert_eq!(portal.closed_sessions(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_record_requests_get_structured_errors() {
+    let (_bus, _portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
+    let cases = [
+        (
+            RecordArgs { display: Some("A".into()), region: Some(rect(0, 0, 10, 10)), ..Default::default() },
+            "invalid_request",
+        ),
+        (RecordArgs { fps: Some(0), ..Default::default() }, "invalid_request"),
+        (RecordArgs { fps: Some(121), ..Default::default() }, "invalid_request"),
+        (RecordArgs { dir: Some("relative".into()), ..Default::default() }, "invalid_request"),
+        (RecordArgs { display: Some("HDMI-9".into()), ..Default::default() }, "no_display"),
+        // Spans monitors A and B.
+        (RecordArgs { region: Some(rect(90, 0, 20, 20)), ..Default::default() }, "invalid_region"),
+    ];
+    for (args, want) in cases {
+        let (code, message) = daemon.record(args.clone()).await.unwrap_err();
+        assert_eq!(code, want, "{args:?}: {message}");
+    }
+    assert_eq!(count_files(&daemon.videos), 0);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelled_picker_leaves_nothing_behind() {
+    let (_bus, portal, daemon, _p) = cast_setup(Cast::Code(1)).await;
+    let (code, _) = daemon.record(RecordArgs::default()).await.unwrap_err();
+    assert_eq!(code, "portal_cancelled");
+    assert_eq!(portal.closed_sessions(), 1, "the half-made session is closed");
+    assert_eq!(count_files(&daemon.videos), 0);
+    assert!(daemon.status().await.recordings.is_empty());
+    daemon.stop().await;
 }
