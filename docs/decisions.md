@@ -164,6 +164,58 @@ Decided by the user on 2026-12-21. If the portal's `AvailableCursorModes` includ
 ### D42. Recordings are fragmented MP4 (closes O9)
 Decided by the user on 2026-12-21. `mp4mux` writes 1 s fragments (`fragment-duration=1000`), so a recording cut off by SIGKILL or a power loss still plays up to its last full fragment. A clean stop (D34) still writes the full index. Tested by stopping a pipeline without EOS and reading the file with `ffprobe`. These files play in browsers, VLC, mpv and ffmpeg. Very old players may not support fragmented MP4.
 
+## M4
+
+### D43. `pinakin mcp` is a stateless client of the daemon
+Each tool is one IPC request, so agents go through the daemon like every other client (R1). The server starts the daemon on the first tool call that needs it, the same way `pinakin shot` does (D15, R17). `initialize` and `tools/list` don't start it. The daemon runs in its own process group, so it outlives the MCP server when the agent shuts that down. The only transport is stdio. The SDK is rmcp 3.16, the official Rust MCP SDK.
+
+### D44. 5.3's audit and private-mode requirements, and R4's scope default, land in M5
+5.3 requires that every tool call be written to the audit log, and that tools fail clearly in private mode. 5.4 and R4 require agents to pass a display or region. The milestone list puts all of these in M5 ("Private mode, approval policy, scope defaults, indicator, audit log"). I read this as an order of work, not a conflict: M4 builds the tools and M5 puts the checks in front of them. Until M5:
+- A `screenshot` with no arguments captures the whole desktop.
+- Nothing is audited.
+
+The error shape (D47) already has room for M5's codes.
+
+### D45. Images sent to agents are capped; the saved files are not
+- The longest edge is at most 1920 px.
+- One image is at most 3.6 MB (4.8 MB as base64).
+- All images in one result share 7.2 MB, split evenly. For example, `latest_screenshots` with `n = 20` gives each image 360 KB.
+
+The file is sent unchanged when it fits. Otherwise it is scaled to 1920 px and re-encoded as PNG. If that is still too large, it becomes a JPEG at quality 85, shrunk further until it fits, but not below 256 px. The reason: model APIs limit image and request size (the Claude API allows 5 MB per image and 32 MB per request), and they scale large images down anyway. `screenshot` reports the file's size and the size sent (`sent_width`, `sent_height`).
+
+### D46. MCP screenshots are always PNG
+5.3's table says PNG. `default_format` in the config applies only to the CLI and keybinds. MCP files are saved to the configured `screenshot_dir`.
+
+### D47. Results carry JSON metadata; errors carry a code
+A successful result holds its images plus text blocks of JSON metadata. A failed call is still a tool result, with `isError: true` and one text block: `{"error": {"code", "message"}}`. It uses the same codes as the CLI and IPC (D9), so an agent can tell `no_display` from `portal_denied` (5.3). Protocol-level errors are reserved for arguments that don't match the schema, and unknown fields are rejected.
+
+### D48. Tool details
+- `screenshot {display?, region?}` returns the image, then `id` (the file name without extension, as D29), `path`, `width`, `height`, `sent_width` and `sent_height`.
+- `record_start {fps?, region?, display?}` returns `id`, `path` and `fps`. Without `display` or `region`, the user picks a monitor in the portal dialog (D26).
+- `record_stop {id}` returns `path`, `duration_secs` and `size_bytes`.
+- `record_status` reads `status` (D30) and returns its `recordings`, with elapsed seconds.
+- `latest_screenshots {n?}` takes `n` from 1 to 20 (default 5). It returns screenshots from `screenshot_dir`, newest first, including ones the user took. Each image follows its metadata.
+- `extract_frames {path, timestamps}` takes 1 to 20 times, in seconds, between 0 and the duration. A time at the very end gives the last frame. The daemon decodes frames with GStreamer (R5) at up to 1920 px. Other times give `invalid_timestamp`.
+- `list_displays` returns a flat list: `name`, `x`, `y`, `width` and `height` (logical, D19), and `scale`.
+- `list_captures {limit?, kind?}` takes `limit` from 1 to 200 (default 20) and `kind` of `screenshot` or `recording`.
+
+### D49. `extract_frames` reads only Pinakin's recordings
+The path must resolve (symlinks followed) to a file inside the configured `video_dir`. Otherwise the error is `path_not_allowed`, or `not_found` if there is no such file. Without this, an agent could use the decoder to read any file the user can.
+
+### D50. `list_captures` scans the output folders
+There is no index. The configured screenshot and video folders are listed, taking files named `pinakin-*` ending in `.png` or `.jpg` (screenshots) or `.mp4` (recordings), newest first by modification time. Each entry has `id`, `kind`, `path`, `size_bytes`, `modified` (RFC 3339, local offset), and `width` and `height` for screenshots. Files saved elsewhere with `--dir` are not listed. The gallery's "filter by source" (5.6) needs the M5 audit log, so it waits.
+
+### D51. IPC: `list_displays`, `list_captures`, `extract_frames`
+- `{"cmd":"list_displays"}` replies `{"ok":{"kind":"displays","displays":[{"name","logical":{"x","y","width","height"},"scale"}]}}`.
+- `{"cmd":"list_captures","limit"?,"kind"?}` replies `{"ok":{"kind":"captures","captures":[...]}}`.
+- `{"cmd":"extract_frames","path","timestamps","max_edge"?}` replies `{"ok":{"kind":"frames","frames":[{"timestamp_secs","width","height","png_base64"}]}}`.
+
+New error codes: `path_not_allowed`, `not_found`, `invalid_timestamp`, `media_error` and `image_error`. Replies are not size-capped, because the daemon is the user's own process; requests keep the 64 KiB cap.
+
+### D52. MCP tests at two levels
+- `crates/mcp/tests/tools.rs` drives the server in-process with an rmcp client over a pipe, against a daemon and the mock portal (R14).
+- `crates/cli/tests/mcp.rs` runs the `pinakin mcp` binary as a child process. It checks that the first tool call starts the daemon, that the daemon outlives the server, that stdout carries only JSON-RPC even with `--verbose`, and that closing stdin ends the server.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -175,6 +227,7 @@ Decided by the user on 2026-12-21. `mp4mux` writes 1 s fragments (`fragment-dura
 - **O7. CPU use is not measured yet (section 6).** Method: record 60 s of 1080p30 with a changing screen, and run `pidstat -u -p $(cat $XDG_RUNTIME_DIR/pinakin/daemon.lock) 1 60` alongside it. Report the average `%CPU` (100% = one core) and the encoder used (logged at `info`). The target is under 15% with hardware encoding.
 - **O8.** *Closed by D41.*
 - **O9.** *Closed by D42.*
+- **O10. M4 is not yet checked with a live agent.** The automated tests cover every tool. The exit criterion still has to be run by hand: the agent captures a screenshot, sees the image, and makes a UI change that shows in the next capture. Run it with Claude Code first, then Codex, which is not installed on the build machine. See "Manual M4 check" below.
 
 ## Manual M3 check
 
@@ -186,3 +239,19 @@ Run this on each compositor:
 4. `ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames:format=duration -of default=nw=1 <path>`: the duration should be 60 ± 0.5 s and the frames about 1800 at 30 fps.
 5. Play the file and check that motion runs at real speed.
 6. Run `pinakin toggle` again. No dialog should appear (restore token), and the second recording should start straight away.
+
+## Manual M4 check
+
+Screenshots taken here go to the agent's model provider. Until M5 (D44), keep the capture small by asking for a `display` or `region`.
+
+1. Install the binary with `cargo install --path crates/cli`, which puts `pinakin` in `~/.cargo/bin`.
+2. Claude Code: `claude mcp add --scope user pinakin -- pinakin mcp`, then check that `claude mcp list` shows it connected.
+3. Open a small UI you can edit, such as an HTML page in a browser, and start `claude` in its folder. Ask: "Use list_displays, take a screenshot of the region with the page, describe the button, change its colour to red, then take another screenshot to confirm."
+4. The check passes if the description matches the screen and the second screenshot shows the change. Also try `latest_screenshots`, and a short `record_start` / `record_stop` followed by `extract_frames`.
+5. Codex: add the server to `~/.codex/config.toml` and repeat step 3:
+   ```toml
+   [mcp_servers.pinakin]
+   command = "pinakin"
+   args = ["mcp"]
+   ```
+6. Note any result the agent reports as too large, with the tool and arguments. D45's limits may need tuning.

@@ -19,6 +19,7 @@ use tokio::sync::Mutex;
 use crate::protocol::{
     ErrorReply, MAX_REQUEST_BYTES, Reply, Request, Response, ScreenshotArgs, Status,
 };
+use crate::library;
 use crate::recording::{Recordings, VideoSource};
 
 /// Source of the monitor layout. Real daemons ask Wayland; tests use a fixed list.
@@ -232,6 +233,9 @@ async fn handle(request: Request, state: &State) -> Response {
             state.recordings.start(args, state).await.map(Reply::RecordingStarted)
         }
         Request::RecordStop(args) => state.recordings.stop(args).await.map(Reply::RecordingSaved),
+        Request::ListDisplays => library::displays(state).await.map(Reply::Displays),
+        Request::ListCaptures(args) => library::list_captures(args, state).await.map(Reply::Captures),
+        Request::ExtractFrames(args) => library::extract_frames(args, state).await.map(Reply::Frames),
     };
     match result {
         Ok(reply) => Response::Ok(reply),

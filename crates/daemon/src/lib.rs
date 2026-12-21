@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod client;
+mod library;
 pub mod protocol;
 pub mod recording;
 pub mod server;

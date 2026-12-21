@@ -93,7 +93,7 @@ pub struct Recorder {
     _fd: Option<OwnedFd>,
 }
 
-fn init() -> Result<()> {
+pub(crate) fn init() -> Result<()> {
     static INIT: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     INIT.get_or_init(|| gst::init().map_err(|e| e.to_string()))
         .clone()
