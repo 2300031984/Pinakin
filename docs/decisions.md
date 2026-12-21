@@ -140,8 +140,7 @@ A source that sends EOS itself is finished as well. The pipeline gets 10 s to wr
 ### D36. Frame rate is 1 to 120
 Both the config (`[recording] fps`) and requests are checked. A value outside the range gives `config_invalid` or `invalid_request`, and the CLI rejects it before calling the daemon.
 
-### D37. The cursor is not requested
-`cursor_mode` is left at the portal default (hidden). Section 10 excludes drawing a cursor overlay; the compositor-embedded cursor is a separate question, listed as O8.
+### D37. The cursor is not requested — *Superseded by D41*
 
 ### D38. Test seams for recording are constructor options (as D17)
 - **`Options.video_source`:** `PipeWire` in the real daemon. Tests use `TestPattern`, which still runs the whole portal flow (session, token, PipeWire remote) and records a moving test pattern of the stream's size, optionally ending after N frames.
@@ -154,6 +153,17 @@ Screenshot and ScreenCast share the portal errors, so their messages no longer s
 
 New error codes: `already_recording`, `not_recording`, `unknown_recording`, `wrong_source`, `encoder_unavailable`, `recording_failed`.
 
+## M3 follow-ups (2026-12-21)
+
+### D40. The picker step has a 120 s timeout (closes O6)
+Decided by the user on 2026-12-21. `ScreenCast.Start` shows the picker and waits for a person, so it gets 120 s (`Options.picker_timeout`). Every other portal call keeps the 30 s of R8. Either way, a timeout gives `portal_timeout`.
+
+### D41. The compositor draws the cursor into recordings (closes O8)
+Decided by the user on 2026-12-21. If the portal's `AvailableCursorModes` includes embedded (2), `SelectSources` asks for `cursor_mode = 2`. Otherwise, including portals without that property, the portal's default is kept. Pinakin draws nothing itself, so section 10's "cursor overlay" stays out.
+
+### D42. Recordings are fragmented MP4 (closes O9)
+Decided by the user on 2026-12-21. `mp4mux` writes 1 s fragments (`fragment-duration=1000`), so a recording cut off by SIGKILL or a power loss still plays up to its last full fragment. A clean stop (D34) still writes the full index. Tested by stopping a pipeline without EOS and reading the file with `ffprobe`. These files play in browsers, VLC, mpv and ffmpeg. Very old players may not support fragmented MP4.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -161,10 +171,10 @@ New error codes: `already_recording`, `not_recording`, `unknown_recording`, `wro
 - **O3. Mixed-scale monitors are untested.** D21 assumes one scale across the portal image. This needs a two-monitor check with different scales.
 - **O4. The monitor layout is read per request, not cached.** The Wayland query runs for each display or region capture. That's cheap and always current. Revisit only if it shows up in profiles.
 - **O5. M3 is not yet checked on a real screen.** On niri, `pinakin toggle` reached the portal's picker dialog (CreateSession and SelectSources succeeded), but nobody was there to choose a monitor, so it timed out. The exit criterion (a 60 s recording plays at the correct speed) must be run by hand on niri, Hyprland and COSMIC. See "Manual M3 check" below.
-- **O6. The 30 s portal timeout (R8) includes time spent in the picker.** Someone who takes longer than 30 s to choose a monitor gets `portal_timeout`. Options: a longer timeout for `ScreenCast.Start` only, or none for that step. This needs a decision.
+- **O6.** *Closed by D40.*
 - **O7. CPU use is not measured yet (section 6).** Method: record 60 s of 1080p30 with a changing screen, and run `pidstat -u -p $(cat $XDG_RUNTIME_DIR/pinakin/daemon.lock) 1 60` alongside it. Report the average `%CPU` (100% = one core) and the encoder used (logged at `info`). The target is under 15% with hardware encoding.
-- **O8. The cursor is not in recordings (D37).** Asking the portal for an embedded cursor (`cursor_mode = 2`) is a one-line change if it's wanted. Section 10 only excludes a cursor overlay drawn by Pinakin.
-- **O9. A killed daemon leaves an unplayable file.** SIGKILL or a power cut skip D34, so `mp4mux` never writes its index. Fragmented MP4 would avoid this, but isn't needed by section 5.2's cases.
+- **O8.** *Closed by D41.*
+- **O9.** *Closed by D42.*
 
 ## Manual M3 check
 

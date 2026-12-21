@@ -36,6 +36,10 @@ pub const ENCODERS: [&str; 3] = ["vah264enc", "vah264lpenc", "x264enc"];
 /// How long the pipeline gets to write the end of the file after EOS.
 pub const FINALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// MP4 fragment length. A recording cut off without a clean finish (the
+/// daemon killed, a power cut) still plays up to its last full fragment.
+const FRAGMENT_MS: u32 = 1000;
+
 /// Bitrate at 30 fps, in kbit/s; scaled linearly with the frame rate.
 const BITRATE_AT_30_FPS: u32 = 8000;
 
@@ -254,6 +258,7 @@ impl Recorder {
         let enc = make_encoder(encoder, fps)?;
         let parse = make("h264parse")?;
         let mux = make("mp4mux")?;
+        mux.set_property("fragment-duration", FRAGMENT_MS);
         let sink = make("filesink")?;
         sink.set_property("location", path.to_string_lossy().as_ref());
 
@@ -465,6 +470,36 @@ mod tests {
         assert_eq!((m.left, m.top), (1, 1));
         assert_eq!(200 - m.left - m.right, 100);
         assert_eq!(100 - m.top - m.bottom, 50);
+    }
+
+/// O9: a recording that is never finished (the daemon killed) still
+    /// plays up to its last fragment. Needs `ffprobe` (R15).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unfinished_recording_still_plays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cut.mp4");
+        let opts = RecordOptions {
+            path: path.clone(),
+            fps: 30,
+            crop: None,
+            source: Source::TestPattern { width: 320, height: 200, num_buffers: None },
+        };
+        let recorder = tokio::task::spawn_blocking(move || Recorder::start(opts))
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+        // No EOS: the muxer never writes its end, as with SIGKILL.
+        let _ = recorder.pipeline.set_state(gst::State::Null);
+
+        let out = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+            .arg(&path)
+            .output()
+            .expect("ffprobe must be installed to run recording tests (R15)");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        assert!((1.5..=2.7).contains(&secs), "kept {secs} s of a 2.6 s recording");
     }
 
     #[test]

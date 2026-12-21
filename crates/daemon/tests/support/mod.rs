@@ -185,6 +185,8 @@ pub enum Cast {
     },
     /// Answer `Start` with this non-zero code (1 = cancelled, 2 = other).
     Code(u32),
+    /// Never answer `Start`, like a picker nobody uses.
+    NeverStart,
 }
 
 impl Cast {
@@ -193,8 +195,8 @@ impl Cast {
     }
 }
 
-/// (types, multiple, persist_mode) passed to SelectSources.
-pub type SelectOptions = (Option<u32>, Option<bool>, Option<u32>);
+/// (types, multiple, persist_mode, cursor_mode) passed to SelectSources.
+pub type SelectOptions = (Option<u32>, Option<bool>, Option<u32>, Option<u32>);
 
 #[derive(Default)]
 pub struct CastStats {
@@ -202,7 +204,7 @@ pub struct CastStats {
     pub calls: Mutex<Vec<String>>,
     /// The `restore_token` passed to each SelectSources call.
     pub restore_tokens: Mutex<Vec<Option<String>>>,
-    /// (types, multiple, persist_mode) of each SelectSources call.
+    /// (types, multiple, persist_mode, cursor_mode) of each SelectSources call.
     pub selects: Mutex<Vec<SelectOptions>>,
     /// Session paths created, and the ones closed by the client.
     pub sessions: Mutex<Vec<String>>,
@@ -303,7 +305,12 @@ impl MockScreenCast {
         self.stats.restore_tokens.lock().unwrap().push(token);
         let get_u32 = |k: &str| options.get(k).and_then(|v| u32::try_from(v).ok());
         let multiple = options.get("multiple").and_then(|v| bool::try_from(v).ok());
-        self.stats.selects.lock().unwrap().push((get_u32("types"), multiple, get_u32("persist_mode")));
+        self.stats.selects.lock().unwrap().push((
+            get_u32("types"),
+            multiple,
+            get_u32("persist_mode"),
+            get_u32("cursor_mode"),
+        ));
         let path = request_path_for(&header, &options)?;
         respond_later(conn, path.clone(), self.delay, 0, HashMap::new());
         Ok(OwnedObjectPath::try_from(path).unwrap())
@@ -321,6 +328,7 @@ impl MockScreenCast {
         let path = request_path_for(&header, &options)?;
         match &self.cast {
             Cast::Code(code) => respond_later(conn, path.clone(), self.delay, *code, HashMap::new()),
+            Cast::NeverStart => {}
             Cast::Share { position, size } => {
                 let mut props: HashMap<&str, Value<'_>> = HashMap::new();
                 if let Some(p) = position {
@@ -353,6 +361,12 @@ impl MockScreenCast {
     #[zbus(property)]
     fn version(&self) -> u32 {
         5
+    }
+
+    /// Hidden, embedded and metadata.
+    #[zbus(property)]
+    fn available_cursor_modes(&self) -> u32 {
+        7
     }
 }
 

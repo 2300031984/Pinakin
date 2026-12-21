@@ -49,6 +49,8 @@ pub struct Options {
     /// D-Bus address for portal calls; `None` means the session bus.
     pub bus_address: Option<String>,
     pub portal_timeout: Duration,
+    /// Timeout for the ScreenCast picker step (O6).
+    pub picker_timeout: Duration,
     pub displays: Arc<dyn DisplaySource>,
     /// Where recordings get their frames.
     pub video_source: VideoSource,
@@ -83,6 +85,7 @@ impl Options {
             config_path: Config::default_path().ok_or(StartError::NoConfigDir)?,
             bus_address: None,
             portal_timeout: PORTAL_TIMEOUT,
+            picker_timeout: pinakin_core::screencast::PICKER_TIMEOUT,
             displays: Arc::new(WaylandDisplays),
             video_source: VideoSource::PipeWire,
             restore_tokens: pinakin_core::screencast::TokenStore::default_path(),
