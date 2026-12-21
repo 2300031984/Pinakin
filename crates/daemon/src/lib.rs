@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+mod approval;
+pub mod audit;
 pub mod client;
+mod consent;
 mod library;
 pub mod protocol;
 pub mod recording;

@@ -1,5 +1,6 @@
-//! Test support: a private D-Bus session bus and a mock portal with the
-//! Screenshot and ScreenCast interfaces.
+//! Test support: a private D-Bus session bus, a mock portal with the
+//! Screenshot and ScreenCast interfaces, and a mock notification server for
+//! approval prompts.
 //!
 //! Shared by the daemon tests and the CLI tests (included there by path).
 
@@ -9,7 +10,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -464,5 +465,163 @@ impl MockPortal {
 
     pub fn max_in_flight(&self) -> usize {
         self.stats.max_in_flight.load(Ordering::SeqCst)
+    }
+}
+
+/// How the mock notification server answers an approval prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// The user clicks Allow.
+    Allow,
+    /// The user clicks Deny.
+    Deny,
+    /// The user dismisses the notification.
+    Dismiss,
+    /// Allow, from a server that sends NotificationClosed before
+    /// ActionInvoked.
+    AllowClosingFirst,
+    /// Nobody answers.
+    Ignore,
+}
+
+#[derive(Default)]
+pub struct Prompts {
+    /// (summary, body, actions) of each notification shown.
+    pub shown: Mutex<Vec<(String, String, Vec<String>)>>,
+    /// Ids passed to `CloseNotification`.
+    pub closed: Mutex<Vec<u32>>,
+}
+
+struct MockNotify {
+    answer: Arc<Mutex<Answer>>,
+    actions: bool,
+    prompts: Arc<Prompts>,
+    next: AtomicU32,
+}
+
+const NOTIFY_PATH: &str = "/org/freedesktop/Notifications";
+const NOTIFY_INTERFACE: &str = "org.freedesktop.Notifications";
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl MockNotify {
+    fn get_capabilities(&self) -> Vec<String> {
+        let mut caps = vec!["body".to_owned()];
+        if self.actions {
+            caps.push("actions".to_owned());
+        }
+        caps
+    }
+
+    fn get_server_information(&self) -> (String, String, String, String) {
+        ("mock".into(), "pinakin-tests".into(), "1".into(), "1.2".into())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn notify(
+        &self,
+        #[zbus(connection)] conn: &zbus::Connection,
+        _app_name: String,
+        _replaces_id: u32,
+        _app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        _hints: HashMap<String, OwnedValue>,
+        _expire_timeout: i32,
+    ) -> u32 {
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        self.prompts.shown.lock().unwrap().push((summary, body, actions));
+        let answer = *self.answer.lock().unwrap();
+        let conn = conn.clone();
+        // Answer after the method reply, as a person would.
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let emit = async |name: &str, body: &(u32, &str)| {
+                conn.emit_signal(None::<&str>, NOTIFY_PATH, NOTIFY_INTERFACE, name, body)
+                    .await
+                    .unwrap();
+            };
+            let closed = async |reason: u32| {
+                conn.emit_signal(None::<&str>, NOTIFY_PATH, NOTIFY_INTERFACE, "NotificationClosed", &(id, reason))
+                    .await
+                    .unwrap();
+            };
+            match answer {
+                Answer::Allow => {
+                    emit("ActionInvoked", &(id, "allow")).await;
+                    closed(3).await;
+                }
+                Answer::Deny => {
+                    emit("ActionInvoked", &(id, "deny")).await;
+                    closed(3).await;
+                }
+                Answer::Dismiss => closed(2).await,
+                Answer::AllowClosingFirst => {
+                    closed(3).await;
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    emit("ActionInvoked", &(id, "allow")).await;
+                }
+                Answer::Ignore => {}
+            }
+        });
+        id
+    }
+
+    fn close_notification(&self, id: u32) {
+        self.prompts.closed.lock().unwrap().push(id);
+    }
+}
+
+/// A running mock notification server, owning `org.freedesktop.Notifications`.
+pub struct MockNotifications {
+    _conn: zbus::Connection,
+    answer: Arc<Mutex<Answer>>,
+    pub prompts: Arc<Prompts>,
+}
+
+impl MockNotifications {
+    /// A server with action buttons that answers every prompt with `answer`.
+    pub async fn start(bus: &PrivateBus, answer: Answer) -> Self {
+        Self::start_full(bus, answer, true).await
+    }
+
+    /// A server that can't show buttons.
+    pub async fn without_actions(bus: &PrivateBus) -> Self {
+        Self::start_full(bus, Answer::Ignore, false).await
+    }
+
+    async fn start_full(bus: &PrivateBus, answer: Answer, actions: bool) -> Self {
+        let answer = Arc::new(Mutex::new(answer));
+        let prompts = Arc::new(Prompts::default());
+        let conn = zbus::connection::Builder::address(bus.address.as_str())
+            .unwrap()
+            .name("org.freedesktop.Notifications")
+            .unwrap()
+            .serve_at(
+                NOTIFY_PATH,
+                MockNotify {
+                    answer: answer.clone(),
+                    actions,
+                    prompts: prompts.clone(),
+                    next: AtomicU32::new(0),
+                },
+            )
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        MockNotifications { _conn: conn, answer, prompts }
+    }
+
+    pub fn set_answer(&self, answer: Answer) {
+        *self.answer.lock().unwrap() = answer;
+    }
+
+    pub fn shown(&self) -> Vec<(String, String, Vec<String>)> {
+        self.prompts.shown.lock().unwrap().clone()
+    }
+
+    pub fn closed(&self) -> Vec<u32> {
+        self.prompts.closed.lock().unwrap().clone()
     }
 }

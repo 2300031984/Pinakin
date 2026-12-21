@@ -1275,6 +1275,7 @@ dependencies = [
  "base64",
  "chrono",
  "dirs",
+ "futures-util",
  "image",
  "pinakin-core",
  "serde",

@@ -2,7 +2,7 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review. See [review.md](review.md) for the full plan.
+> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review, and M5 (consent, privacy, audit) is built on top of it. See [review.md](review.md) for the full plan.
 
 ## Features (planned for v1)
 
@@ -56,6 +56,7 @@ install -Dm755 target/release/pinakin ~/.local/bin/pinakin
 ```sh
 pinakin shot        # take a screenshot
 pinakin toggle      # start or stop a recording
+pinakin private     # switch private mode (or: private on | private off)
 pinakin daemon      # run the background service
 pinakin mcp         # run the MCP server for agents (M4)
 pinakin status      # show daemon and recording state
@@ -114,12 +115,13 @@ fps       = 30
 container = "mp4"
 
 [privacy]
-private_mode   = false
-agent_approval = "ask-once"   # "always" | "ask-once" | "never"
-audit_log_days = 30
+private_mode       = false        # private mode when the daemon starts
+agent_approval     = "ask-once"   # "always" | "ask-once" | "never"
+agent_full_display = false        # let agents capture without a display or region
+audit_log_days     = 30           # 0 keeps the audit log forever
 ```
 
-Defaults and the full option list will be finalised in M5.
+The daemon reads the file on every request, so changes apply without a restart. Private mode itself is switched at runtime with `pinakin private`.
 
 ## Agent integration (MCP)
 
@@ -154,17 +156,18 @@ Tools:
 
 Images sent to the agent are scaled to at most 1920 px on the longer edge. The saved files keep full resolution. `extract_frames` reads only recordings in Pinakin's video folder. Errors come back as JSON with a code, such as `{"error": {"code": "no_display", ...}}`.
 
-From M5, every agent capture is recorded in the audit log, and private mode blocks all capture, including agent capture. Until then, an agent can capture the whole desktop. Ask it to pass a `display` or `region`.
+Agents must pass a `display` or `region`, unless you set `agent_full_display = true`. The first time an agent captures, a desktop notification asks you to allow it. Every agent call is written to the audit log, and private mode refuses them all.
 
 ## Privacy
 
-The consent features below (private mode, approval, scope defaults, the indicator and the audit log) arrive in M5.
+The capture indicator in the tray and UI arrives in M6. Until then, `pinakin status` shows what is being captured, and for whom.
 
 - Captures happen only through the desktop portal, so the compositor asks for consent.
-- **Private mode** blocks all capture from any source.
-- Agents must pass a display or region. Windows are not supported. Full-display capture for agents must be enabled in settings.
+- **Private mode** blocks all capture from any source: `pinakin private on`, or bind `pinakin private` to a key. Switching it on stops a running recording.
+- Agents must pass a display or region. Windows are not supported. Full-display capture for agents must be enabled with `agent_full_display = true`.
+- **Approval:** the first capture by each agent shows a notification with Allow and Deny (`agent_approval = "ask-once"`). Allowed agents are remembered in `~/.local/state/pinakin/approvals.json`. Delete an entry to be asked again.
 - A visible indicator shows when something is being captured, and which client is doing it.
-- The audit log is stored locally. Image pixels are not logged.
+- The audit log is stored locally in `~/.local/state/pinakin/audit.jsonl`: time, client, tool, arguments and result. Image pixels are not logged.
 - No telemetry and no network access.
 
 Limitation: on Wayland, apps cannot identify each other's windows. Pinakin cannot automatically exclude password managers or other sensitive windows. Use private mode or region scope when that matters.
@@ -198,7 +201,7 @@ pinakin/
 - [x] M2: daemon and IPC (merged to `main`)
 - [x] M3: recording (merged to `main`)
 - [ ] M4: MCP server (in review)
-- [ ] M5: consent, privacy, audit
+- [ ] M5: consent, privacy, audit (in review)
 - [ ] M6: UI
 - [ ] M7: packaging and docs
 
