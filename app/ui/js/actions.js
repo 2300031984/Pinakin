@@ -33,10 +33,22 @@ export async function takeScreenshot({ display = null, region = null } = {}) {
 }
 
 export async function startRecording({ display = null } = {}) {
+  // The portal may ask which screen to share. Say so if it takes a moment,
+  // since its dialog can open behind other windows.
+  let hint = null;
+  const timer = setTimeout(() => {
+    hint = toast('Choose a screen to share', {
+      detail: 'Your desktop’s screen-sharing dialog is open. Pick a screen and press Share to start recording.',
+      timeout: 0,
+    });
+  }, 1200);
   try {
     await call('record_start', { display });
   } catch (e) {
     showError(e, 'The recording didn’t start');
+  } finally {
+    clearTimeout(timer);
+    hint?.remove();
   }
   await refreshStatus();
 }

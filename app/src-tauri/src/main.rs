@@ -150,6 +150,7 @@ fn main() -> ExitCode {
             commands::agents,
             commands::connect_agent,
             commands::shortcuts,
+            commands::save_niri_binds,
             commands::theme,
         ])
         .setup(|app| {
@@ -167,6 +168,14 @@ fn main() -> ExitCode {
                 tracing::info!("no status notifier host; closing the window quits");
             }
             desktop::watch_theme(handle.clone());
+            // Start the daemon with the window, so the buttons work at once
+            // and the first capture doesn't wait for it (D79).
+            let starter = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = commands::start_daemon(starter).await {
+                    tracing::warn!(error = %e, "couldn't start the daemon");
+                }
+            });
             live::start(handle);
             Ok(())
         })

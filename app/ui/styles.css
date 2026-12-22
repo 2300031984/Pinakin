@@ -131,12 +131,14 @@ svg.icon { width: 16px; height: 16px; flex: none; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--text-3); }
 .dot.success { background: var(--success); }
-.dot.rec { background: var(--rec); animation: pulse 1.6s ease-in-out infinite; }
+/* Blinks once a second from main.js: a CSS animation repaints the whole
+   window at the display's refresh rate for as long as a recording runs. */
+.dot.rec { background: var(--rec); }
+.dot.rec.dim { opacity: 0.35; }
 .dot.private { background: var(--private); }
 .dot.warning { background: var(--warning); }
 .dot.big { width: 10px; height: 10px; }
 
-@keyframes pulse { 50% { opacity: 0.35; } }
 
 .main { overflow-y: auto; min-width: 0; scroll-padding: 24px; }
 .main:focus-visible { outline: none; }
@@ -259,17 +261,36 @@ input[type="number"].field::-webkit-inner-spin-button,
 input[type="number"].field::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 .select { position: relative; display: inline-flex; min-width: 0; }
-.select select {
-  appearance: none; -webkit-appearance: none;
-  height: 36px; width: 100%; padding: 8px 34px 8px 12px; border-radius: var(--r-sm);
+.select-button {
+  display: flex; align-items: center; gap: 8px;
+  height: 36px; width: 100%; min-width: 0; padding: 0 10px 0 12px; border-radius: var(--r-sm);
   border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text);
-  font: 400 13px/18px var(--font); cursor: pointer; text-overflow: ellipsis;
+  font: 400 13px/18px var(--font); cursor: pointer; text-align: left;
+  transition: border-color 120ms, background-color 120ms;
 }
-.select select:hover { border-color: var(--border-strong); }
-.select select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.select select:disabled { opacity: 0.5; cursor: not-allowed; }
-.select svg.icon { position: absolute; right: 10px; top: 10px; color: var(--text-3); pointer-events: none; }
-.select option { background: var(--bg-surface); color: var(--text); }
+.select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-button svg.icon { flex: none; color: var(--text-3); transition: transform 120ms; }
+.select-button:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.select-button:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.select-button[aria-expanded="true"] { border-color: var(--accent); }
+.select-button[aria-expanded="true"] svg.icon { transform: rotate(180deg); }
+.select-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.listbox {
+  position: fixed; z-index: 30; padding: 4px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--bg-surface); border: 1px solid var(--border-strong);
+  border-radius: var(--r-md); box-shadow: var(--shadow); outline: none;
+}
+.listbox .option {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px 7px 8px;
+  border-radius: var(--r-sm); color: var(--text); font: 400 13px/18px var(--font);
+  cursor: pointer; white-space: nowrap;
+}
+.listbox .option svg.icon { flex: none; width: 16px; height: 16px; color: var(--accent); visibility: hidden; }
+.listbox .option[aria-selected="true"] svg.icon { visibility: visible; }
+.listbox .option[aria-selected="true"] { font-weight: 500; }
+.listbox .option.active { background: var(--bg-hover); }
 
 .code {
   display: flex; align-items: center; gap: 12px;
@@ -447,9 +468,10 @@ input[type="number"].field::-webkit-outer-spin-button { -webkit-appearance: none
 .binds { width: 100%; border-collapse: collapse; }
 .binds thead th { padding: 10px 20px; background: var(--bg-subtle); }
 .binds tbody tr:last-child td { border-bottom: 0; }
-.binds .action-col { width: 240px; }
-.binds .keys-col { width: 200px; }
-.binds td.command { color: var(--text-2); }
+.binds .action-col { width: 200px; }
+.binds .keys-col { width: 180px; }
+.binds td.command { color: var(--text-2); white-space: nowrap; }
+.binds .status-col { width: 150px; }
 
 .saved { transition: opacity 0.3s; }
 .saved.faded { opacity: 0; }
@@ -514,5 +536,21 @@ dialog.dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; mar
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-  .dot.rec { animation: none; }
+  .dot.rec.dim { opacity: 1; }
 }
+
+/* ---------- Shortcut setup ---------- */
+
+.step-dot {
+  flex: none; width: 22px; height: 22px; border-radius: 50%;
+  border: 1.5px solid var(--border-strong); display: grid; place-items: center;
+}
+.step-dot.done { border-color: var(--success); background: var(--success-subtle); color: var(--success); }
+.step-dot svg.icon { width: 14px; height: 14px; }
+.warn-text { color: var(--warning); }
+.binds td .badge { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: middle; }
+.action .top a.kbd-link {
+  font: 500 12px/16px var(--font); color: var(--text-3); text-decoration: none;
+  padding: 3px 8px; border-radius: var(--r-sm); border: 1px dashed var(--border-strong);
+}
+.action .top a.kbd-link:hover, .action .top a.kbd-link:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }

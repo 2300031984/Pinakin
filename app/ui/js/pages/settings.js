@@ -295,7 +295,7 @@ export function mount(root, params) {
 
   const NAMES = { niri: 'niri', hyprland: 'Hyprland', cosmic: 'COSMIC' };
   const NOTES = {
-    niri: 'niri reloads its config when you save it.',
+    niri: 'Or save it as pinakin.kdl beside config.kdl, and add include "pinakin.kdl" to config.kdl. niri reloads its config when you save it.',
     hyprland: 'Hyprland reloads its config when you save it.',
     cosmic: 'COSMIC keeps shortcuts in its settings, so add them there.',
   };
@@ -309,32 +309,91 @@ export function mount(root, params) {
     const target = h('h3', { class: 'grow' });
     const note = h('p', { class: 'caption muted' });
     const snippet = codeBlock('…');
+    const setupHost = h('div', { hidden: true });
+    const statusHead = h('th', { class: 'status-col label', scope: 'col', text: 'Status' });
 
     host.append(
       h('div', { class: 'row', style: 'gap: 12px' }, iconBox('monitor', '', true),
         h('div', { class: 'stack grow' }, detected,
-          h('p', { class: 'caption', text: 'Wayland apps can’t grab global keys, so binds live in your compositor’s config. Pinakin never edits it.' })),
+          h('p', { class: 'caption', text: 'Wayland apps can’t grab global keys, so binds live in your compositor’s config. Pinakin never edits that file.' })),
         chipsHost),
+      setupHost,
       h('div', { class: 'card' }, h('table', { class: 'binds' },
         h('caption', { class: 'visually-hidden', text: 'Keybinds' }),
         h('thead', {}, h('tr', {},
           h('th', { class: 'action-col label', scope: 'col', text: 'Action' }),
           h('th', { class: 'keys-col label', scope: 'col', text: 'Keys' }),
+          statusHead,
           h('th', { class: 'label', scope: 'col', text: 'Command' }))),
         tbody)),
       h('div', { class: 'section', style: 'gap: 8px' }, h('div', { class: 'row' }, target, note), snippet),
-      h('p', { class: 'foot note' }, icon('keyboard'), h('span', { text: 'Keys are kept in config.toml as a reference only. Change them here, then paste the new lines.' })));
+      h('p', { class: 'foot note' }, icon('keyboard'), h('span', { text: 'Keys are kept in config.toml as a reference. Change them here, then update your compositor’s config.' })));
+
+    async function load() {
+      try {
+        data = await call('shortcuts');
+        render();
+      } catch (e) {
+        showError(e, 'Couldn’t read the shortcuts');
+      }
+    }
+
+    function status(b) {
+      if (!data.niri) return null;
+      if (b.bound) return badge('success', b.bound === b.keys ? 'Set up' : `Set up as ${b.bound}`);
+      if (b.conflict) return h('span', { class: 'badge warning', title: `Your niri config already uses ${b.keys} for: ${b.conflict}`, text: `Clashes: ${b.conflict}` });
+      return badge('neutral', 'Not set up');
+    }
+
+    function renderSetup() {
+      const n = data.niri;
+      setupHost.hidden = !n;
+      if (!n) return;
+      const allBound = data.binds.every((b) => b.bound);
+      const clashes = data.binds.filter((b) => !b.bound && b.conflict);
+      const step = (done, title, body, ...right) => h('div', { class: 'setting' },
+        h('span', { class: `step-dot${done ? ' done' : ''}`, 'aria-hidden': 'true' }, done ? icon('check') : null),
+        h('div', { class: 'stack grow' }, h('div', { class: 'strong', text: title }), h('p', { class: 'caption', text: body })),
+        h('div', { class: 'controls' }, ...right));
+      keepFocus(setupHost, () => fill(setupHost, h('div', { class: 'card' },
+        h('div', { class: 'setting' }, h('div', { class: 'stack grow' },
+          h('h3', { text: allBound ? 'Your shortcuts are set up' : 'Set up your shortcuts in two steps' }),
+          h('p', { class: 'caption', text: allBound
+            ? 'niri runs Pinakin when you press these keys. Change a key below, then save the file again.'
+            : 'Pinakin writes its binds to their own file. You add one line to niri’s config, once.' })),
+          button({ kind: 'ghost', small: true, icon: 'refresh', label: 'Check again', dataset: { key: 'recheck' }, onClick: (e) => busy(e.currentTarget, load) })),
+        clashes.length ? h('div', { class: 'setting' }, h('p', { class: 'caption warn-text', text:
+          `${clashes.map((b) => b.keys).join(', ')} ${clashes.length === 1 ? 'is' : 'are'} already used in your niri config. Pinakin’s file is read last, so its bind would replace yours. Pick other keys below to keep both.` })) : null,
+        step(n.saved, n.saved ? `Saved ${n.file}` : `Save ${n.file}`, 'Holds the binds shown below.',
+          button({ kind: n.saved ? 'secondary' : 'primary', icon: 'download', label: n.saved ? 'Save again' : 'Save file', dataset: { key: 'save-binds' },
+            onClick: (e) => busy(e.currentTarget, async () => {
+              try {
+                const where = await call('save_niri_binds');
+                toast('Shortcuts saved', { detail: n.included ? `${where}. niri has reloaded them.` : `${where}. Now add the include line.` });
+              } catch (err) {
+                showError(err, 'Couldn’t save the shortcuts');
+              }
+              await load();
+            }, 'Saving…') })),
+        step(n.included, n.included ? 'niri’s config includes it' : 'Add this line to the end of niri’s config.kdl',
+          n.included ? 'Nothing more to do.' : 'niri reloads its config as soon as you save it.',
+          n.included ? null : codeBlock(n.include_line)))));
+    }
 
     function renderChoice() {
       const s = data.snippets.find((x) => x.compositor === chosen) ?? data.snippets[0];
-      target.textContent = s.compositor === 'cosmic' ? `Add these in ${s.target}` : `Paste into ${s.target}`;
-      note.textContent = NOTES[s.compositor] ?? '';
+      if (s.compositor === 'cosmic') target.textContent = `Add these in ${s.target}`;
+      else if (s.compositor === 'niri' && data.niri) target.textContent = 'This is what Save file writes';
+      else target.textContent = `Paste into ${s.target}`;
+      note.textContent = s.compositor === 'niri' && data.niri ? '' : (NOTES[s.compositor] ?? '');
       snippet.setText(s.text);
     }
 
     function render() {
       detected.textContent = data.detected ? `${NAMES[data.detected]} detected` : 'No supported compositor detected';
       chosen ??= data.detected ?? 'niri';
+      statusHead.hidden = !data.niri;
+      renderSetup();
       keepFocus(host, () => {
         fill(chipsHost, chipGroup({
           label: 'Compositor', value: chosen,
@@ -347,16 +406,16 @@ export function mount(root, params) {
             value: b.keys, label: `Keys for ${b.label}`, mono: true, dataset: { key: `keys:${b.id}` },
             onCommit: async (v) => {
               await save(`hotkeys.${b.id}`, v);
-              data = await call('shortcuts');
-              render();
+              await load();
             },
           })),
+          data.niri ? h('td', {}, status(b)) : null,
           h('td', { class: 'command mono selectable', text: b.command }))));
       });
       renderChoice();
     }
 
-    call('shortcuts').then((d) => { data = d; render(); }, (e) => showError(e, 'Couldn’t read the shortcuts'));
+    load();
   }
 
   // ---------- Start ----------

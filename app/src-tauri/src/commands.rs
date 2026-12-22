@@ -107,11 +107,17 @@ pub async fn set_private(app: AppHandle, on: Option<bool>) -> Result<PrivateStat
     }
 }
 
+/// Files the daemon is recording into right now.
+pub fn recording_paths(state: &AppState) -> Vec<PathBuf> {
+    lock(&state.status).recordings.iter().map(|r| r.path.clone()).collect()
+}
+
 #[tauri::command]
 pub async fn captures(app: AppHandle) -> Result<Vec<Item>> {
     blocking(move || {
         let state = app.state::<AppState>();
-        gallery::items(&config(&state)?, &audit_entries(&state)?)
+        let recording = recording_paths(&state);
+        gallery::items(&config(&state)?, &audit_entries(&state)?, &recording)
     })
     .await
 }
@@ -279,11 +285,28 @@ pub struct Shortcuts {
     detected: Option<Compositor>,
     binds: Vec<Bind>,
     snippets: Vec<Snippet>,
+    /// On niri: whether `pinakin.kdl` exists, and the line that includes it.
+    niri: Option<NiriSetup>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NiriSetup {
+    file: String,
+    saved: bool,
+    included: bool,
+    include_line: String,
+}
+
+/// `pinakin.kdl`, beside niri's `config.kdl`.
+fn niri_file() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let config = shortcuts::niri_config_path()?;
+    let file = config.parent()?.join(shortcuts::NIRI_FILE);
+    Some((config, file))
 }
 
 #[tauri::command]
 pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
-    let binds = shortcuts::binds(&config(&state)?.hotkeys);
+    let mut binds = shortcuts::binds(&config(&state)?.hotkeys);
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let detected = shortcuts::detect(
         env("XDG_CURRENT_DESKTOP").as_deref(),
@@ -294,7 +317,45 @@ pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
         .into_iter()
         .map(|c| Snippet { compositor: c, target: shortcuts::target(c), text: shortcuts::snippet(c, &binds) })
         .collect();
-    Ok(Shortcuts { detected, binds, snippets })
+    let mut niri = None;
+    if detected == Some(Compositor::Niri)
+        && let Some((config_path, file)) = niri_file()
+    {
+        let found = shortcuts::scan_niri(&config_path);
+        shortcuts::annotate(&mut binds, &found);
+        let included = std::fs::read_to_string(&config_path)
+            .map(|t| t.lines().any(|l| l.trim_start().starts_with("include") && l.contains(shortcuts::NIRI_FILE)))
+            .unwrap_or(false);
+        niri = Some(NiriSetup {
+            file: pinakin_app::contract_home(&file),
+            saved: file.exists(),
+            included,
+            include_line: format!("include \"{}\"", shortcuts::NIRI_FILE),
+        });
+    }
+    Ok(Shortcuts { detected, binds, snippets, niri })
+}
+
+/// Writes Pinakin's binds to `pinakin.kdl` beside niri's config. Refuses to
+/// replace a file Pinakin didn't write. Never touches `config.kdl` itself.
+#[tauri::command]
+pub fn save_niri_binds(state: AppS<'_>) -> Result<String> {
+    let binds = shortcuts::binds(&config(&state)?.hotkeys);
+    let (_, file) = niri_file().ok_or_else(|| UiError::new("shortcuts", "couldn't find niri's config folder"))?;
+    if let Ok(old) = std::fs::read_to_string(&file)
+        && !old.starts_with(shortcuts::NIRI_HEADER)
+    {
+        return Err(UiError::new("shortcuts", format!(
+            "{} exists and wasn't written by Pinakin, so it was left alone",
+            pinakin_app::contract_home(&file)
+        )));
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| UiError::new("io", e.to_string()))?;
+    }
+    std::fs::write(&file, shortcuts::snippet(Compositor::Niri, &binds) + "\n")
+        .map_err(|e| UiError::new("shortcuts", format!("couldn't write {}: {e}", file.display())))?;
+    Ok(pinakin_app::contract_home(&file))
 }
 
 /// `dark` or `light` from the desktop, or `None` to follow the webview.
