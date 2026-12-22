@@ -1,0 +1,24 @@
+name: Feature request
+description: An idea for Pinakin
+labels: ["enhancement", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check "Out of scope (v1)" in the README first: those ideas wait until after v1.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The problem or task, rather than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How Pinakin could help
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy
+      description: Does this let agents see more of the screen, or keep more data? How should consent work?

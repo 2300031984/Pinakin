@@ -1,0 +1,44 @@
+[package]
+name = "pinakin-app"
+description = "Pinakin's desktop UI"
+version.workspace = true
+edition.workspace = true
+# Tauri 2.13 needs a newer compiler than the rest of the workspace.
+rust-version = "1.92"
+
+[lib]
+name = "pinakin_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pinakin-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+pinakin-core.workspace = true
+pinakin-daemon.workspace = true
+# `custom-protocol` serves the bundled `ui/` folder in every build, so there
+# is no dev server and `cargo run` behaves like the installed app.
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "protocol-asset", "custom-protocol"] }
+tauri-plugin-single-instance = "2.5"
+# The same GTK as Tauri, for the clipboard.
+gtk = "0.19"
+tokio.workspace = true
+zbus.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml_edit.workspace = true
+image.workspace = true
+dirs.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

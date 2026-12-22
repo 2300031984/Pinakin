@@ -15,6 +15,7 @@ tracing.workspace = true
 dirs.workspace = true
 chrono.workspace = true
 base64.workspace = true
+futures-util.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

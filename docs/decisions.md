@@ -169,7 +169,7 @@ Decided by the user on 2026-12-21. `mp4mux` writes 1 s fragments (`fragment-dura
 ### D43. `pinakin mcp` is a stateless client of the daemon
 Each tool is one IPC request, so agents go through the daemon like every other client (R1). The server starts the daemon on the first tool call that needs it, the same way `pinakin shot` does (D15, R17). `initialize` and `tools/list` don't start it. The daemon runs in its own process group, so it outlives the MCP server when the agent shuts that down. The only transport is stdio. The SDK is rmcp 3.16, the official Rust MCP SDK.
 
-### D44. 5.3's audit and private-mode requirements, and R4's scope default, land in M5
+### D44. 5.3's audit and private-mode requirements, and R4's scope default, land in M5 — *done in M5 (D54 to D58)*
 5.3 requires that every tool call be written to the audit log, and that tools fail clearly in private mode. 5.4 and R4 require agents to pass a display or region. The milestone list puts all of these in M5 ("Private mode, approval policy, scope defaults, indicator, audit log"). I read this as an order of work, not a conflict: M4 builds the tools and M5 puts the checks in front of them. Until M5:
 - A `screenshot` with no arguments captures the whole desktop.
 - Nothing is audited.
@@ -216,6 +216,126 @@ New error codes: `path_not_allowed`, `not_found`, `invalid_timestamp`, `media_er
 - `crates/mcp/tests/tools.rs` drives the server in-process with an rmcp client over a pipe, against a daemon and the mock portal (R14).
 - `crates/cli/tests/mcp.rs` runs the `pinakin mcp` binary as a child process. It checks that the first tool call starts the daemon, that the daemon outlives the server, that stdout carries only JSON-RPC even with `--verbose`, and that closing stdin ends the server.
 
+## M5
+
+### D53. Requests name their client
+A request may carry `"client": {"kind": "user" | "agent", "name", "tool"?}` next to `cmd`. `pinakin mcp` sends `agent`, with the MCP client's own name from the handshake (e.g. `claude-code`, `codex-mcp-client`) and the tool. The CLI sends `user` named `cli`. A request without a client counts as the user, so scripts and older clients keep working. The client is self-declared: the socket is user-only (section 6), so every client is one of the user's own programs. The rules below govern agents acting through Pinakin; they are not a boundary against other programs running as the user.
+
+### D54. Private mode
+- It is held by the daemon. It starts from `[privacy] private_mode` (5.5) and is switched with the IPC command `set_private_mode {on?}`, where no value toggles it.
+- `pinakin private [on|off]` is a new CLI command, so a keybind can switch it. Without an argument it toggles. Section 4 lists the CLI commands without it, but 5.4 needs a switch before the M6 UI exists.
+- While it is on, every agent request fails with `private_mode` (5.3: "a clear error, not an empty result"). The user's `screenshot` and `record_start` fail the same way. The user can still list, read status and stop recordings.
+- Switching it on stops and saves a running recording, and the reply includes that recording.
+- A screenshot or recording that was already waiting for the portal when it came on is discarded.
+- 5.3's "if the daemon is paused" is read as private mode. There is no other pause.
+- The runtime state is not saved: a restarted daemon starts from the config value again.
+- Agents cannot switch it (`agent_not_allowed`).
+
+### D55. Scope for agents (R4)
+An agent's `screenshot` or `record_start` without a `display` or `region` fails with `scope_denied`. `[privacy] agent_full_display = true` (a new key) allows it, as R4 asks. "Full display" is read as "everything": all monitors for a screenshot, or the monitor picked in the dialog for a recording. Passing a whole monitor by name is always allowed. The user's own captures have no scope rule.
+
+### D56. Approval: desktop notifications, per client name (R3)
+Approval uses the README's values: `ask-once` (the default), `always` or `never`. 5.4's "per agent session" is covered by `ask-once`, since an agent's name stays the same across sessions.
+- **What needs approval:** agent requests that capture or show captures: `screenshot`, `record_start`, `list_captures` (which also backs `latest_screenshots`) and `extract_frames`. `list_displays`, `record_status` and `record_stop` don't.
+- **How Pinakin asks:** a desktop notification titled "Allow <name> to see your screen?", with Allow and Deny buttons. Until M6 there is no UI to ask in.
+- **Answers:**
+  - Allow lets the request run.
+  - Deny or dismissing the notification gives `consent_denied`. A refusal isn't remembered, so the next request asks again.
+  - No answer within 60 s gives `approval_timeout`, and the notification is closed.
+  - A notification server without action buttons, or none at all, gives `approval_unavailable`. The message points to `agent_approval = "never"`.
+- **Remembering:** `ask-once` keeps the names it allowed in `$XDG_STATE_HOME/pinakin/approvals.json` (0600). Deleting the file, or a name in it, makes Pinakin ask again. M6 can show and revoke these.
+- **One prompt at a time:** prompts are serialized, so a new agent's parallel requests show one prompt.
+- **Allow before close:** servers send ActionInvoked, then NotificationClosed. The daemon reads actions first, and after a close it waits 200 ms for an action that may still arrive. An Allow therefore never reads as a dismissal.
+
+### D57. The indicator is data in `status` until M6
+`status` gains `private_mode`, plus `active`: one entry per capture in progress, giving its kind, client and target, such as "display eDP-1" or "region 0,0 800x600". `pinakin status` prints them. The M6 tray and UI show them. A screenshot appears in `active` from its portal call until the file is saved.
+
+### D58. Audit log
+- **Where:** `$XDG_STATE_HOME/pinakin/audit.jsonl` (0600, in a 0700 folder), one JSON object per line.
+- **Format:** `{"time", "kind", "client", "tool", "args", "result": {"ok": {...}} | {"error": {"code", "message"}}}`.
+- **What `tool` holds:** the MCP tool name for agents, and the IPC command for users.
+- **What `args` holds:** the request's fields without unset values.
+- **What `result` holds:** paths, sizes, ids and counts. It never holds image data: `extract_frames` logs only the number of frames.
+- **What is logged:** every request is logged, including refused ones, except the user's `status`, which the app will poll. Every agent call is logged (5.3, the M5 exit criterion).
+- **Retention:** entries older than `audit_log_days` are dropped when the first request after start is logged, then at most once a day. 0 keeps everything.
+- **Write failures:** a failed write is logged as a warning and does not fail the request, which has already run.
+
+### D59. Recording regions are at least 32×32 (fixes an M3 bug)
+The VA-API H.264 encoders on the build machine refuse frames under 32 pixels on a side, while x264 accepts them. Since M3, a smaller region started and then failed at stop with `recording_failed`. `record_start` now refuses such regions up front with `invalid_region`. The limit is in logical units, which is at least as many pixels at scale 1 or more. Screenshots have no minimum.
+
+## M6
+
+### D60. The app is a workspace member, built on demand
+`app/src-tauri` (package `pinakin-app`) is in the workspace but not in `default-members`, so `cargo build` and `cargo test` still work without WebKitGTK. Build it with `cargo build -p pinakin-app`, or `--workspace`. Tauri 2.13 needs Rust 1.92, so only this crate sets `rust-version = "1.92"`; the other crates keep 1.89.
+
+### D61. A plain frontend, with no npm
+The window is plain HTML, CSS and JavaScript modules in `app/ui`, loaded through Tauri's global API (`withGlobalTauri`). There is no bundler, no framework and no `node_modules`, so building the app needs only Cargo. `custom-protocol` is always on, so the window is always served from the files built into the binary.
+
+### D62. Fonts come from the system
+Inter (the mock's font) isn't bundled. The font stack is Inter, then Adwaita Sans (GNOME's build of Inter), Cantarell and `system-ui`. JetBrains Mono falls back to Adwaita Mono, then `monospace`.
+
+### D63. The window reads files; captures go through the daemon
+Captures, recordings and private mode go through the daemon as the user client `app`, so they are audited like the CLI. The gallery lists the output folders itself, and the activity page reads the audit log itself. If they went through the daemon, every refresh would add an audit entry. Settings edit `config.toml` directly (5.5: "the UI edits the same file").
+
+### D64. A capture's source comes from the audit log
+The gallery's You/Agents filter uses the first audit entry whose result names the file's path. A capture whose entry was pruned (`audit_log_days`), or that was made before M5, has no source: it shows under "Everyone" only, without a badge. The gallery shows the newest 200 captures, the daemon's list limit, and says so when it hits it.
+
+### D65. Live updates by polling
+The backend polls the daemon's `status` every second, and checks the output folders and the audit log every 2 seconds, using names, sizes and times. When something changes, it sends the window an event (`status`, `captures-changed`, `activity-changed`) and updates the tray. An action in the window or the tray wakes the loop at once. Polling avoids a file-watcher dependency, and a status call is cheap and unaudited (D58).
+
+### D66. Thumbnails are cached JPEGs
+A thumbnail is at most 480 px on its long side, saved as JPEG (quality 80) in `$XDG_CACHE_HOME/pinakin/thumbs` (0700). Its name is a hash of the path, size and modification time. Recordings use the frame at 0.5 s. At most 4 are made at once, and only for tiles on screen. The webview loads them through Tauri's asset protocol, which is scoped to that folder only.
+
+### D67. Only Pinakin's own captures can be opened, copied or deleted
+Every file action from the window checks the path first. It must resolve to a `pinakin-*.png|jpg|mp4` file directly inside one of the configured output folders. Delete removes the file after a confirmation dialog, without using the Trash (the mock's choice 4). Copy image puts the PNG on the clipboard through GTK.
+
+### D68. Folders are typed, not picked
+5.5's output folders are text fields (`~` allowed), each with an Open button. A folder picker would need a dialog plugin. An invalid value is refused before anything is written, and the field shows the error.
+
+### D69. Settings are edited in place
+An edit changes one key with `toml_edit`, so comments and layout survive. It checks the result with the same parser the daemon uses, then writes it atomically (through a symlink if the config is one). Frame rate and audit log retention offer common values, plus the current one if it is different.
+
+### D70. Shortcuts are shown, never installed
+Wayland apps can't grab global keys, so the Shortcuts tab only shows binds to paste for niri and Hyprland, and steps for COSMIC. It detects the compositor from `XDG_CURRENT_DESKTOP`, `NIRI_SOCKET` and `HYPRLAND_INSTANCE_SIGNATURE`. The keys can be edited there; they are saved in `[hotkeys]` as a reference only (5.5), and the text to paste follows them. The defaults are Super+Shift+S (screenshot), R (record), X (private mode) and O (show or hide the window). Pinakin never writes compositor configs.
+
+### D71. `pinakin-app --toggle` shows or hides the window
+This is a new flag, for the show/hide keybind (the mock's choice 2). A second `pinakin-app` hands its arguments to the running one (single-instance plugin): `--toggle` shows or hides the window, and anything else shows it.
+
+### D72. Connecting agents
+The Connect agents tab follows the mock's choice 1:
+- **Claude Code:** Connect runs `claude mcp add --scope user pinakin -- <pinakin> mcp`, and Remove runs `claude mcp remove --scope user pinakin`. The status comes from `claude mcp get pinakin`.
+- **Codex:** Connect adds `[mcp_servers.pinakin]` to `~/.codex/config.toml` (or `$CODEX_HOME`), keeping the rest of the file. Remove deletes that table.
+- **Any MCP client:** a JSON snippet to copy.
+
+`<pinakin>` is `pinakin` when that is on `PATH`, else the full path of the binary next to the app. The search adds `~/.local/bin` and `~/.cargo/bin`, since apps started by a compositor often have a shorter `PATH`.
+
+### D73. Revoking an approval edits `approvals.json`
+The Privacy tab lists the agents remembered under "Ask once" and can revoke each one (the mock's choice 3). Revoke removes the name from the file; the daemon reads the file on every check, so it asks again next time. If the daemon writes a new approval at the same moment, one of the two changes can be lost. The worst case is one extra prompt.
+
+### D74. The tray, and what closing the window does
+The tray icon is grey when idle or the daemon is stopped, red while recording, and violet in private mode. Its menu has a status line, Take screenshot, Start/Stop recording, Private mode (a check item), Open Pinakin and Quit. Closing the window hides it while a tray host (a StatusNotifierWatcher) is running; without one, closing quits, so the app is never left unreachable. Quitting the app never stops the daemon or a recording, since the daemon runs in its own process group (section 6). On Linux the tray has no tooltip, so the status line is in the menu.
+
+### D75. The window starts the daemon only when asked
+Opening the window doesn't start the daemon. A capture button, a tray action or "Start daemon" starts it, running `pinakin daemon` from beside the app, or else from `PATH`. The spawn code is now shared by the CLI and the app (`client::spawn_daemon`).
+
+### D76. The theme follows the desktop
+The theme comes from the portal's `org.freedesktop.appearance color-scheme`, and the window follows changes live. Without a preference it follows the webview's `prefers-color-scheme`. Colors use CSS `light-dark()` with the mock's tokens.
+
+### D77. Keyboard use and reduced motion (5.6)
+- Every control is reachable with Tab, and a visible focus ring shows where you are.
+- Ctrl+1 to Ctrl+4 switch pages.
+- Gallery tiles move with the arrow keys. Enter opens, Shift+F10 or the Menu key shows the actions, Delete deletes, and Ctrl+C copies the image (Ctrl+Shift+C copies the path).
+- Filter chips and settings tabs move with the arrow keys.
+- Menus close with Escape, and dialogs keep the focus inside.
+- `prefers-reduced-motion` turns off animations and transitions.
+- Live updates keep the focus where it was.
+
+### D78. Install script, contributing guide and labels (asked for on 2026-12-22)
+At the user's request, ahead of M7:
+- `packaging/install.sh` installs from source in one command. It installs the distro packages for Arch, Fedora, Debian/Ubuntu or openSUSE, Rust through rustup if needed, and the portal backend for the running compositor. It then builds both binaries, puts them in `~/.local/bin`, and adds a menu entry. It lives in `packaging/` because section 4 has no root-level scripts. M7's distro packages, systemd unit and autostart entry are still to come.
+- The contributing guide is `docs/CONTRIBUTING.md`, inside section 4's `docs/` folder; GitHub finds it there.
+- `.github/` holds the label definitions (`labels.yml`, synced with `sync-labels.sh`), issue templates and the pull-request template. Section 4 doesn't list it; it holds GitHub metadata only.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -227,7 +347,11 @@ New error codes: `path_not_allowed`, `not_found`, `invalid_timestamp`, `media_er
 - **O7. CPU use is not measured yet (section 6).** Method: record 60 s of 1080p30 with a changing screen, and run `pidstat -u -p $(cat $XDG_RUNTIME_DIR/pinakin/daemon.lock) 1 60` alongside it. Report the average `%CPU` (100% = one core) and the encoder used (logged at `info`). The target is under 15% with hardware encoding.
 - **O8.** *Closed by D41.*
 - **O9.** *Closed by D42.*
-- **O10. M4 is not yet checked with a live agent.** The automated tests cover every tool. The exit criterion still has to be run by hand: the agent captures a screenshot, sees the image, and makes a UI change that shows in the next capture. Run it with Claude Code first, then Codex, which is not installed on the build machine. See "Manual M4 check" below.
+- **O10. M4 is not yet checked with a live agent.** The user waived this for now (2026-12-21) to go on to M5 and M6. The automated tests cover every tool. The exit criterion still has to be run by hand: the agent captures a screenshot, sees the image, and makes a UI change that shows in the next capture. Run it with Claude Code first, then Codex, which is not installed on the build machine. See "Manual M4 check" below.
+- **O11. M5's approval prompt is not yet checked on a real notification server.** The tests use a mock. The build machine runs noctalia, which reports action buttons. See "Manual M5 check" below.
+- **O12. The window's Capture button captures the window too.** The window stays in front while the portal takes the shot. Keybinds and the tray don't have this problem. A later change could hide the window first.
+- **O13. M6 is checked on niri only.** Hyprland and COSMIC still need the "Manual M6 check" below. The recording state of the tray was checked by a unit test, not on screen, to avoid recording the build machine's screen.
+- **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
 
 ## Manual M3 check
 
@@ -242,7 +366,7 @@ Run this on each compositor:
 
 ## Manual M4 check
 
-Screenshots taken here go to the agent's model provider. Until M5 (D44), keep the capture small by asking for a `display` or `region`.
+Screenshots taken here go to the agent's model provider. Since M5, agents must pass a `display` or `region` (D55), and the first capture by each agent shows an approval prompt (D56).
 
 1. Install the binary with `cargo install --path crates/cli`, which puts `pinakin` in `~/.cargo/bin`.
 2. Claude Code: `claude mcp add --scope user pinakin -- pinakin mcp`, then check that `claude mcp list` shows it connected.
@@ -255,3 +379,28 @@ Screenshots taken here go to the agent's model provider. Until M5 (D44), keep th
    args = ["mcp"]
    ```
 6. Note any result the agent reports as too large, with the tool and arguments. D45's limits may need tuning.
+
+## Manual M5 check
+
+1. `pinakin private on`, then `pinakin shot`. It fails with `[private_mode]`. `pinakin status` shows `private mode: on`. Run `pinakin private off` afterwards.
+2. Start a recording with `pinakin toggle`, then run `pinakin private`. The recording is saved, and private mode comes on.
+3. After the M4 setup, ask Claude Code for a screenshot of one display. A notification asks "Allow claude-code to see your screen?". Click Allow. A second screenshot doesn't ask again.
+4. Remove the agent from `~/.local/state/pinakin/approvals.json`, ask again, and click Deny. The agent reports `consent_denied`.
+5. Ask the agent for a screenshot without naming a display. It gets `scope_denied` and should retry with a display.
+6. `tail -n 5 ~/.local/state/pinakin/audit.jsonl` shows each call with the agent's name, and no image data.
+
+## Manual M6 check
+
+Build with `cargo build -p pinakin-app -p pinakin-cli`, then run `target/debug/pinakin-app`.
+
+1. The window opens in the desktop's theme. Switch the system between dark and light: the window follows.
+2. The tray shows a grey icon. Its menu says "Pinakin daemon is not running". Click "Start daemon" in the window: the menu changes to "Ready to capture".
+3. Run `pinakin private on`: within 2 s the tray icon turns violet, the menu's Private mode item is checked, and Home shows the violet banner. Run `pinakin private off`.
+4. Start a recording from the tray: the icon turns red, and Home shows the timer and a Stop button. Stop it from the window: a toast offers Open.
+5. Run `pinakin shot` in a terminal: the new screenshot appears in Recent captures and the Gallery within 2 s, without a restart, marked "YOU".
+6. In the Gallery, right-click a screenshot: Copy image, then paste it into an image editor. Delete it and confirm: it disappears from the folder.
+7. Change every setting on the General and Privacy tabs, close the app, and reopen it: every value is kept, and `config.toml` keeps its comments.
+8. In Connect agents, connect and remove Claude Code. Check with `claude mcp list` each time.
+9. Bind `pinakin-app --toggle` with the Shortcuts tab's snippet: the key shows and hides the window.
+10. Close the window: it hides to the tray. Quit from the tray during a recording: the recording keeps going (`pinakin status`).
+

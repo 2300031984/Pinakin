@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/daemon", "crates/mcp", "crates/cli"]
+members = ["crates/core", "crates/daemon", "crates/mcp", "crates/cli", "app/src-tauri"]
+# The UI needs WebKitGTK to build, so plain `cargo build` and `cargo test`
+# leave it out. Use `--workspace` or `-p pinakin-app` to include it.
+default-members = ["crates/core", "crates/daemon", "crates/mcp", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -34,3 +37,4 @@ gstreamer-video = "0.25"
 rmcp = { version = "3.16", default-features = false, features = ["server", "client", "macros", "transport-io", "transport-child-process"] }
 schemars = "1"
 base64 = "0.23"
+toml_edit = "0.25"

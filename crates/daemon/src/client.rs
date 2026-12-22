@@ -1,13 +1,16 @@
-//! Client side of the IPC socket, used by the CLI (and later the MCP server).
+//! Client side of the IPC socket, used by the CLI and the MCP server.
 
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-use crate::protocol::{Request, Response};
+use crate::protocol::Response;
 
 /// How long [`call_or_start`] waits for a freshly spawned daemon (R17).
 pub const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -39,6 +42,23 @@ impl ClientError {
     }
 }
 
+/// Starts `exe daemon` detached from the caller: in its own process group,
+/// with stdin, stdout and stderr closed, so the daemon and its recordings
+/// outlive the CLI, the MCP server or the UI that started it.
+pub fn spawn_daemon(exe: &Path, verbose: bool) -> io::Result<()> {
+    let mut cmd = Command::new(exe);
+    cmd.arg("daemon");
+    if verbose {
+        cmd.arg("--verbose");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
+}
+
 async fn connect(socket: &Path) -> Result<UnixStream, ClientError> {
     UnixStream::connect(socket).await.map_err(|e| match e.kind() {
         io::ErrorKind::NotFound
@@ -48,7 +68,7 @@ async fn connect(socket: &Path) -> Result<UnixStream, ClientError> {
     })
 }
 
-async fn exchange(mut stream: UnixStream, request: &Request) -> Result<Response, ClientError> {
+async fn exchange(mut stream: UnixStream, request: &impl Serialize) -> Result<Response, ClientError> {
     let mut line = serde_json::to_vec(request).map_err(|e| ClientError::Protocol(e.to_string()))?;
     line.push(b'\n');
     stream.write_all(&line).await?;
@@ -61,8 +81,9 @@ async fn exchange(mut stream: UnixStream, request: &Request) -> Result<Response,
     serde_json::from_str(&reply).map_err(|e| ClientError::Protocol(e.to_string()))
 }
 
-/// Sends one request to a running daemon.
-pub async fn call(socket: &Path, request: &Request) -> Result<Response, ClientError> {
+/// Sends one request to a running daemon: a [`Request`](crate::protocol::Request), or an
+/// [`Envelope`](crate::protocol::Envelope) that names its client.
+pub async fn call(socket: &Path, request: &impl Serialize) -> Result<Response, ClientError> {
     let stream = connect(socket).await?;
     exchange(stream, request).await
 }
@@ -71,7 +92,7 @@ pub async fn call(socket: &Path, request: &Request) -> Result<Response, ClientEr
 /// running, then waiting up to `wait` for its socket.
 pub async fn call_or_start(
     socket: &Path,
-    request: &Request,
+    request: &impl Serialize,
     spawn: impl FnOnce() -> io::Result<()>,
     wait: Duration,
 ) -> Result<Response, ClientError> {

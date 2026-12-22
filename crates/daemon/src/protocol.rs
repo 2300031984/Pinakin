@@ -3,6 +3,9 @@
 //! One request per connection: the client writes one JSON object and a
 //! newline, the daemon answers with one JSON object and a newline, then
 //! closes the connection.
+//!
+//! A request may say who sends it with a `client` field next to `cmd`
+//! ([`Envelope`]); without one it counts as the user.
 
 use std::path::PathBuf;
 
@@ -23,6 +26,88 @@ pub enum Request {
     ListDisplays,
     ListCaptures(ListArgs),
     ExtractFrames(FramesArgs),
+    SetPrivateMode(PrivateArgs),
+}
+
+impl Request {
+    /// The `cmd` name, as on the wire.
+    pub fn cmd(&self) -> &'static str {
+        match self {
+            Request::Screenshot(_) => "screenshot",
+            Request::Status => "status",
+            Request::RecordStart(_) => "record_start",
+            Request::RecordStop(_) => "record_stop",
+            Request::ListDisplays => "list_displays",
+            Request::ListCaptures(_) => "list_captures",
+            Request::ExtractFrames(_) => "extract_frames",
+            Request::SetPrivateMode(_) => "set_private_mode",
+        }
+    }
+
+    /// This request, sent by `client`.
+    pub fn by(self, client: Client) -> Envelope {
+        Envelope { client, request: self }
+    }
+}
+
+/// Who sends a request (5.4). Self-declared: the socket is user-only, so
+/// every client is one of the user's own programs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Client {
+    pub kind: ClientKind,
+    /// `cli`, `app`, or an agent's MCP client name such as `claude-code`.
+    pub name: String,
+    /// The MCP tool behind the request, for the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+}
+
+impl Client {
+    pub fn user(name: impl Into<String>) -> Self {
+        Client { kind: ClientKind::User, name: name.into(), tool: None }
+    }
+
+    pub fn agent(name: impl Into<String>, tool: impl Into<String>) -> Self {
+        Client { kind: ClientKind::Agent, name: name.into(), tool: Some(tool.into()) }
+    }
+
+    pub fn is_agent(&self) -> bool {
+        self.kind == ClientKind::Agent
+    }
+}
+
+impl Default for Client {
+    /// A request without a `client` field.
+    fn default() -> Self {
+        Client::user("unknown")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientKind {
+    /// The person at the computer: the CLI, keybinds, the app.
+    User,
+    /// An AI agent, through `pinakin mcp`.
+    Agent,
+}
+
+/// A request and its sender: `{"client": {...}, "cmd": ..., ...}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Envelope {
+    #[serde(default)]
+    pub client: Client,
+    #[serde(flatten)]
+    pub request: Request,
+}
+
+/// Arguments for switching private mode.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PrivateArgs {
+    /// The new state; `None` toggles.
+    pub on: Option<bool>,
 }
 
 /// Default and largest `limit` for `list_captures`.
@@ -110,6 +195,42 @@ pub enum Reply {
     Displays(DisplayList),
     Captures(CaptureList),
     Frames(FrameList),
+    PrivateMode(PrivateState),
+}
+
+/// Private mode after a `set_private_mode`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrivateState {
+    pub on: bool,
+    /// The recording that switching it on stopped, if one was running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<SavedRecording>,
+}
+
+/// Something capturing the screen right now: the indicator (5.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activity {
+    pub kind: ActivityKind,
+    pub client: Client,
+    /// What is captured, in words: "display eDP-1", "region 0,0 800x600"...
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    Screenshot,
+    Recording,
+}
+
+/// Describes a capture target for people: the indicator and approval prompts.
+pub fn describe_target(display: Option<&str>, region: Option<&Rect>, recording: bool) -> String {
+    match (display, region) {
+        (Some(name), _) => format!("display {name}"),
+        (None, Some(r)) => format!("region {},{} {}x{}", r.x, r.y, r.width, r.height),
+        (None, None) if recording => "a display chosen in the dialog".to_owned(),
+        (None, None) => "all displays".to_owned(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,6 +268,11 @@ pub struct Status {
     /// Recordings in progress (at most one).
     #[serde(default)]
     pub recordings: Vec<ActiveRecording>,
+    #[serde(default)]
+    pub private_mode: bool,
+    /// Captures running now, and who asked for them.
+    #[serde(default)]
+    pub active: Vec<Activity>,
 }
 
 /// A recording in progress.
@@ -277,6 +403,53 @@ mod tests {
     }
 
     #[test]
+    fn a_request_may_name_its_client() {
+        let env = Request::ListDisplays.by(Client::agent("claude-code", "list_displays"));
+        let wire = json!({
+            "client": {"kind": "agent", "name": "claude-code", "tool": "list_displays"},
+            "cmd": "list_displays"
+        });
+        assert_eq!(serde_json::to_value(&env).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Envelope>(wire).unwrap(), env);
+
+        let env: Envelope = serde_json::from_str(
+            r#"{"client":{"kind":"user","name":"cli"},"cmd":"record_start","fps":60}"#,
+        )
+        .unwrap();
+        assert_eq!(env.client, Client::user("cli"));
+        assert_eq!(env.request, Request::RecordStart(RecordArgs { fps: Some(60), ..Default::default() }));
+
+        // Without a client, a request counts as the user's.
+        let env: Envelope = serde_json::from_str(r#"{"cmd":"set_private_mode","on":true}"#).unwrap();
+        assert_eq!(env.client, Client::user("unknown"));
+        assert_eq!(env.request, Request::SetPrivateMode(PrivateArgs { on: Some(true) }));
+        assert_eq!(env.request.cmd(), "set_private_mode");
+
+        // Fields stay strict inside the envelope.
+        for bad in [
+            r#"{"cmd":"record_start","audio":true}"#,
+            r#"{"client":{"kind":"robot","name":"x"},"cmd":"status"}"#,
+            r#"{"client":{"kind":"user","name":"x","pid":1},"cmd":"status"}"#,
+            r#"{"cmd":"extract_frames","path":"/a"}"#,
+        ] {
+            assert!(serde_json::from_str::<Envelope>(bad).is_err(), "{bad}");
+        }
+        let frames: Envelope =
+            serde_json::from_str(r#"{"cmd":"extract_frames","path":"/v/a.mp4","timestamps":[0,1.5]}"#)
+                .unwrap();
+        assert!(matches!(frames.request, Request::ExtractFrames(f) if f.timestamps == [0.0, 1.5]));
+    }
+
+    #[test]
+    fn targets_are_described_for_people() {
+        let r = Rect { x: 1, y: 2, width: 3, height: 4 };
+        assert_eq!(describe_target(Some("eDP-1"), None, false), "display eDP-1");
+        assert_eq!(describe_target(None, Some(&r), true), "region 1,2 3x4");
+        assert_eq!(describe_target(None, None, false), "all displays");
+        assert_eq!(describe_target(None, None, true), "a display chosen in the dialog");
+    }
+
+    #[test]
     fn responses_round_trip() {
         let ok = Response::Ok(Reply::Status(Status {
             version: "0.1.0".into(),
@@ -289,9 +462,16 @@ mod tests {
                 fps: 30,
                 elapsed_secs: 1.5,
             }],
+            private_mode: true,
+            active: vec![Activity {
+                kind: ActivityKind::Recording,
+                client: Client::agent("claude-code", "record_start"),
+                target: "display A".into(),
+            }],
         }));
+        let private = Response::Ok(Reply::PrivateMode(PrivateState { on: true, stopped: None }));
         let err = Response::Error(ErrorReply::new("portal_timeout", "slow"));
-        for r in [ok, err] {
+        for r in [ok, private, err] {
             let text = serde_json::to_string(&r).unwrap();
             assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), r);
         }

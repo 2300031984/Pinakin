@@ -1,11 +1,13 @@
 use std::path::PathBuf;
-use std::os::unix::process::CommandExt;
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use pinakin_core::{ImageFormat, Rect};
 use pinakin_daemon::client::{self, ClientError, START_TIMEOUT};
-use pinakin_daemon::protocol::{RecordArgs, Reply, Request, Response, ScreenshotArgs, StopArgs};
+use pinakin_daemon::protocol::{
+    ActivityKind, Client, ClientKind, PrivateArgs, RecordArgs, Reply, Request, Response,
+    ScreenshotArgs, StopArgs,
+};
 use pinakin_daemon::server::{self, Options, Started};
 
 /// Wayland screen recorder and screenshot tool.
@@ -26,12 +28,24 @@ enum Command {
     Shot(ShotArgs),
     /// Start a recording, or stop the one that is running. Starts the daemon if needed.
     Toggle(ToggleArgs),
+    /// Turn private mode on or off; without an argument, switch it. While it
+    /// is on, nothing is captured.
+    Private {
+        #[arg(value_enum)]
+        state: Option<OnOff>,
+    },
     /// Run the MCP server for AI agents on stdin and stdout.
     Mcp,
     /// Run the background service that owns all capture.
     Daemon,
     /// Show whether the daemon is running.
     Status,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum OnOff {
+    On,
+    Off,
 }
 
 #[derive(Debug, Args)]
@@ -105,10 +119,16 @@ async fn main() -> ExitCode {
     match cli.command {
         Command::Shot(args) => shot(args, cli.verbose).await,
         Command::Toggle(args) => toggle(args, cli.verbose).await,
+        Command::Private { state } => private(state, cli.verbose).await,
         Command::Mcp => mcp(cli.verbose).await,
         Command::Daemon => daemon().await,
         Command::Status => status().await,
     }
+}
+
+/// Who the daemon sees: the user, through the CLI or a keybind.
+fn me() -> Client {
+    Client::user("cli")
 }
 
 fn socket() -> Result<PathBuf, ExitCode> {
@@ -119,17 +139,7 @@ fn socket() -> Result<PathBuf, ExitCode> {
 
 /// Starts `pinakin daemon` detached from this process and its terminal.
 fn spawn_daemon(verbose: bool) -> std::io::Result<()> {
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    cmd.arg("daemon");
-    if verbose {
-        cmd.arg("--verbose");
-    }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map(drop)
+    client::spawn_daemon(&std::env::current_exe()?, verbose)
 }
 
 async fn shot(args: ShotArgs, verbose: bool) -> ExitCode {
@@ -148,6 +158,7 @@ async fn shot(args: ShotArgs, verbose: bool) -> ExitCode {
         dir,
     });
 
+    let request = request.by(me());
     let response =
         client::call_or_start(&socket, &request, || spawn_daemon(verbose), START_TIMEOUT).await;
     match response {
@@ -177,11 +188,12 @@ async fn toggle(args: ToggleArgs, verbose: bool) -> ExitCode {
         dir,
     });
 
+    let start = start.by(me());
     let response =
         client::call_or_start(&socket, &start, || spawn_daemon(verbose), START_TIMEOUT).await;
     let response = match response {
         Ok(Response::Error(e)) if e.code == "already_recording" => {
-            client::call(&socket, &Request::RecordStop(StopArgs::default())).await
+            client::call(&socket, &Request::RecordStop(StopArgs::default()).by(me())).await
         }
         other => other,
     };
@@ -197,6 +209,34 @@ async fn toggle(args: ToggleArgs, verbose: bool) -> ExitCode {
                 r.duration_secs,
                 r.size_bytes
             );
+            ExitCode::SUCCESS
+        }
+        Ok(Response::Ok(other)) => fail("daemon_protocol", format!("unexpected reply {other:?}")),
+        Ok(Response::Error(e)) => fail(&e.code, e.message),
+        Err(e) => fail(e.code(), e),
+    }
+}
+
+async fn private(state: Option<OnOff>, verbose: bool) -> ExitCode {
+    let socket = match socket() {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let on = state.map(|s| matches!(s, OnOff::On));
+    let request = Request::SetPrivateMode(PrivateArgs { on }).by(me());
+    let response =
+        client::call_or_start(&socket, &request, || spawn_daemon(verbose), START_TIMEOUT).await;
+    match response {
+        Ok(Response::Ok(Reply::PrivateMode(p))) => {
+            println!("private mode: {}", if p.on { "on" } else { "off" });
+            if let Some(r) = p.stopped {
+                println!(
+                    "recording saved: {} ({:.1} s, {} bytes)",
+                    r.path.display(),
+                    r.duration_secs,
+                    r.size_bytes
+                );
+            }
             ExitCode::SUCCESS
         }
         Ok(Response::Ok(other)) => fail("daemon_protocol", format!("unexpected reply {other:?}")),
@@ -222,10 +262,22 @@ async fn status() -> ExitCode {
         Ok(s) => s,
         Err(code) => return code,
     };
-    match client::call(&socket, &Request::Status).await {
+    match client::call(&socket, &Request::Status.by(me())).await {
         Ok(Response::Ok(Reply::Status(s))) => {
             println!("daemon: running (pid {}, version {})", s.pid, s.version);
             println!("uptime: {} s", s.uptime_secs);
+            println!("private mode: {}", if s.private_mode { "on" } else { "off" });
+            for a in &s.active {
+                let what = match a.kind {
+                    ActivityKind::Screenshot => "screenshot",
+                    ActivityKind::Recording => "recording",
+                };
+                let who = match a.client.kind {
+                    ClientKind::Agent => format!("agent {}", a.client.name),
+                    ClientKind::User => a.client.name.clone(),
+                };
+                println!("capturing: {what} of {} for {who}", a.target);
+            }
             println!("captures pending: {}", s.captures_pending);
             match s.recordings.as_slice() {
                 [] => println!("recording: none"),

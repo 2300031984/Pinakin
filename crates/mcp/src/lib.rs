@@ -10,12 +10,16 @@ use pinakin_core::captures::CaptureKind;
 use pinakin_core::{ImageFormat, Rect};
 use pinakin_daemon::client::{self, START_TIMEOUT};
 use pinakin_daemon::protocol::{
-    ErrorReply, FramesArgs, ListArgs, RecordArgs, Reply, Request, Response, ScreenshotArgs, StopArgs,
+    Client, ErrorReply, FramesArgs, ListArgs, RecordArgs, Reply, Request, Response, ScreenshotArgs,
+    StopArgs,
 };
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
+use rmcp::{
+    ErrorData, Peer, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler,
+    tool_router,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -32,9 +36,13 @@ const INSTRUCTIONS: &str = "\
 Pinakin captures this Linux desktop (Wayland) so you can see what is on screen, \
 for example the UI you are working on. Coordinates are compositor logical \
 coordinates, the same as `list_displays` reports; call it first to find monitor \
-names and positions. Pass a `display` or a `region` to capture only what you need. \
-Images are scaled to at most 1920 px on the longer edge; the saved files keep \
-full resolution. Errors are JSON: {\"error\": {\"code\", \"message\"}}.";
+names and positions. Always pass a `display` or a `region`: captures without one \
+fail with `scope_denied` unless the user allowed full-display capture. The user \
+may be asked to approve you in a desktop notification, so a call can wait for up \
+to a minute. Images are scaled to at most 1920 px on the longer edge; the saved \
+files keep full resolution. Errors are JSON: {\"error\": {\"code\", \"message\"}}. \
+`private_mode` means the user has paused all capture: don't retry, tell them. \
+`consent_denied` means they refused this capture.";
 
 /// A rectangle in compositor logical coordinates.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, schemars::JsonSchema)]
@@ -70,7 +78,7 @@ pub struct ScreenshotParams {
 pub struct RecordStartParams {
     /// Frames per second, 1 to 120. Default from the user's config (30).
     pub fps: Option<u32>,
-    /// Record this rectangle; it must lie inside one monitor.
+    /// Record this rectangle, at least 32x32, inside one monitor.
     pub region: Option<Region>,
     /// Record one monitor, by name from `list_displays`.
     pub display: Option<String>,
@@ -161,6 +169,17 @@ fn finish(result: Result<CallToolResult, ErrorReply>) -> Result<CallToolResult, 
     }))
 }
 
+/// The agent behind `peer`, as the daemon sees it: the MCP client's name
+/// from the handshake (e.g. `claude-code`) and the tool it called.
+fn agent(peer: &Peer<RoleServer>, tool: &str) -> Client {
+    let name = peer
+        .peer_info()
+        .map(|info| info.client_info.name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "unknown-agent".to_owned());
+    Client::agent(name, tool)
+}
+
 fn unexpected(reply: Reply) -> ErrorReply {
     ErrorReply::new("daemon_protocol", format!("unexpected reply {reply:?}"))
 }
@@ -172,8 +191,9 @@ impl Pinakin {
     }
 
     /// Sends one request to the daemon, starting it if needed.
-    async fn call(&self, request: Request) -> Result<Reply, ErrorReply> {
+    async fn call(&self, client: Client, request: Request) -> Result<Reply, ErrorReply> {
         let launch = self.launch.clone();
+        let request = request.by(client);
         match client::call_or_start(&self.socket, &request, move || launch(), START_TIMEOUT).await {
             Ok(Response::Ok(reply)) => Ok(reply),
             Ok(Response::Error(e)) => Err(e),
@@ -182,9 +202,11 @@ impl Pinakin {
     }
 
     #[tool(description = "Take a screenshot and return it as an image, with its file path and capture id. \
-        Pass `display` or `region` to capture part of the desktop.")]
+        Pass `display` or `region`; without them the call fails with `scope_denied` unless the user \
+        allowed full-display capture.")]
     async fn screenshot(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<ScreenshotParams>,
     ) -> Result<CallToolResult, ErrorData> {
         finish(async {
@@ -194,7 +216,8 @@ impl Pinakin {
                 format: Some(ImageFormat::Png),
                 dir: None,
             };
-            let capture = match self.call(Request::Screenshot(args)).await? {
+            let request = Request::Screenshot(args);
+            let capture = match self.call(agent(&peer, "screenshot"), request).await? {
                 Reply::Screenshot(c) => c,
                 other => return Err(unexpected(other)),
             };
@@ -213,10 +236,12 @@ impl Pinakin {
     }
 
     #[tool(description = "Start recording the screen to an MP4 file. Returns the recording id. \
-        Without `display` or `region`, the user picks a monitor. Only one recording runs at a time; \
-        stop it with `record_stop`.")]
+        Pass `display` or `region` (at least 32x32); without them the call fails with `scope_denied` \
+        unless the user allowed full-display capture, and then the user picks a monitor. Only one \
+        recording runs at a time; stop it with `record_stop`.")]
     async fn record_start(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<RecordStartParams>,
     ) -> Result<CallToolResult, ErrorData> {
         finish(async {
@@ -226,7 +251,8 @@ impl Pinakin {
                 fps: p.fps,
                 dir: None,
             };
-            match self.call(Request::RecordStart(args)).await? {
+            let request = Request::RecordStart(args);
+            match self.call(agent(&peer, "record_start"), request).await? {
                 Reply::RecordingStarted(r) => Ok(CallToolResult::success(vec![json_block(
                     json!({"id": r.id, "path": r.path, "fps": r.fps}),
                 )])),
@@ -240,10 +266,12 @@ impl Pinakin {
         and size in bytes. Use `extract_frames` to look at it.")]
     async fn record_stop(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<RecordStopParams>,
     ) -> Result<CallToolResult, ErrorData> {
         finish(async {
-            match self.call(Request::RecordStop(StopArgs { id: Some(p.id) })).await? {
+            let request = Request::RecordStop(StopArgs { id: Some(p.id) });
+            match self.call(agent(&peer, "record_stop"), request).await? {
                 Reply::RecordingSaved(r) => Ok(CallToolResult::success(vec![json_block(json!({
                     "id": r.id,
                     "path": r.path,
@@ -257,9 +285,10 @@ impl Pinakin {
     }
 
     #[tool(description = "List the recordings in progress, with their ids and elapsed seconds.")]
-    async fn record_status(&self) -> Result<CallToolResult, ErrorData> {
+    async fn record_status(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
         finish(async {
-            match self.call(Request::Status).await? {
+            let request = Request::Status;
+            match self.call(agent(&peer, "record_status"), request).await? {
                 Reply::Status(s) => {
                     Ok(CallToolResult::success(vec![json_block(json!({"recordings": s.recordings}))]))
                 }
@@ -273,6 +302,7 @@ impl Pinakin {
         its id and path. Includes screenshots the user took.")]
     async fn latest_screenshots(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<LatestParams>,
     ) -> Result<CallToolResult, ErrorData> {
         finish(async {
@@ -284,7 +314,8 @@ impl Pinakin {
                 ));
             }
             let args = ListArgs { limit: Some(n as usize), kind: Some(CaptureKind::Screenshot) };
-            let captures = match self.call(Request::ListCaptures(args)).await? {
+            let request = Request::ListCaptures(args);
+            let captures = match self.call(agent(&peer, "latest_screenshots"), request).await? {
                 Reply::Captures(c) => c.captures,
                 other => return Err(unexpected(other)),
             };
@@ -310,6 +341,7 @@ impl Pinakin {
         The path must be a Pinakin recording, as given by `record_stop` or `list_captures`.")]
     async fn extract_frames(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<FramesParams>,
     ) -> Result<CallToolResult, ErrorData> {
         finish(async {
@@ -318,7 +350,8 @@ impl Pinakin {
                 timestamps: p.timestamps,
                 max_edge: Some(images::MAX_EDGE),
             };
-            let frames = match self.call(Request::ExtractFrames(args)).await? {
+            let request = Request::ExtractFrames(args);
+            let frames = match self.call(agent(&peer, "extract_frames"), request).await? {
                 Reply::Frames(f) => f.frames,
                 other => return Err(unexpected(other)),
             };
@@ -346,9 +379,10 @@ impl Pinakin {
     }
 
     #[tool(description = "List the monitors: name, position and size in logical coordinates, and scale.")]
-    async fn list_displays(&self) -> Result<CallToolResult, ErrorData> {
+    async fn list_displays(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
         finish(async {
-            let displays = match self.call(Request::ListDisplays).await? {
+            let request = Request::ListDisplays;
+            let displays = match self.call(agent(&peer, "list_displays"), request).await? {
                 Reply::Displays(d) => d.displays,
                 other => return Err(unexpected(other)),
             };
@@ -374,6 +408,7 @@ impl Pinakin {
         size, modification time and, for screenshots, image size.")]
     async fn list_captures(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(p): Parameters<ListCapturesParams>,
     ) -> Result<CallToolResult, ErrorData> {
         finish(async {
@@ -384,7 +419,8 @@ impl Pinakin {
                     Kind::Recording => CaptureKind::Recording,
                 }),
             };
-            match self.call(Request::ListCaptures(args)).await? {
+            let request = Request::ListCaptures(args);
+            match self.call(agent(&peer, "list_captures"), request).await? {
                 Reply::Captures(c) => {
                     Ok(CallToolResult::success(vec![json_block(json!({"captures": c.captures}))]))
                 }

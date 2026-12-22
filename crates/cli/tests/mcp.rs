@@ -33,7 +33,10 @@ impl Env {
         std::fs::write(
             config.join("config.toml"),
             format!(
-                "[output]\nscreenshot_dir = \"{}\"\nvideo_dir = \"{}\"\n",
+                // No monitor layout without Wayland, and no notification
+                // server on the test bus: allow bare captures, ask nothing.
+                "[output]\nscreenshot_dir = \"{}\"\nvideo_dir = \"{}\"\n\
+                 [privacy]\nagent_approval = \"never\"\nagent_full_display = true\n",
                 tmp.path().join("shots").display(),
                 tmp.path().join("videos").display()
             ),

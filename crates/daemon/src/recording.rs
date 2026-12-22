@@ -12,7 +12,10 @@ use pinakin_core::{Config, Rect, paths};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::protocol::{ActiveRecording, ErrorReply, RecordArgs, SavedRecording, StopArgs};
+use crate::protocol::{
+    ActiveRecording, Activity, ActivityKind, Client, ErrorReply, RecordArgs, SavedRecording,
+    StopArgs, describe_target,
+};
 use crate::server::{State, connect_bus};
 
 /// Where recorded frames come from.
@@ -30,6 +33,8 @@ struct Info {
     path: PathBuf,
     fps: u32,
     started: Instant,
+    /// For the indicator.
+    activity: Activity,
 }
 
 struct Active {
@@ -45,6 +50,10 @@ pub(crate) struct Recordings {
     /// What `status` reports; cleared by the task when the recording ends.
     info: Arc<Mutex<Option<Info>>>,
 }
+
+/// Smallest region side that can be recorded: VA-API H.264 encoders refuse
+/// frames under 32 pixels.
+pub const MIN_REGION: u32 = 32;
 
 fn invalid(message: impl Into<String>) -> ErrorReply {
     ErrorReply::new("invalid_request", message)
@@ -77,6 +86,12 @@ async fn plan(args: &RecordArgs, state: &State) -> Result<Plan, ErrorReply> {
     }
 
     let region = args.region.expect("checked above");
+    if region.width < MIN_REGION || region.height < MIN_REGION {
+        return Err(ErrorReply::new(
+            "invalid_region",
+            format!("invalid region: {region} is too small to record; use at least {MIN_REGION}x{MIN_REGION}"),
+        ));
+    }
     if displays.is_empty() {
         return Err(ErrorReply::new("no_display", "the compositor reported no displays"));
     }
@@ -106,7 +121,17 @@ impl Recordings {
             .collect()
     }
 
-    pub(crate) async fn start(&self, args: RecordArgs, state: &State) -> Result<ActiveRecording, ErrorReply> {
+    /// The recording in progress, as the indicator shows it.
+    pub(crate) fn activity(&self) -> Option<Activity> {
+        self.info.lock().unwrap().as_ref().map(|i| i.activity.clone())
+    }
+
+    pub(crate) async fn start(
+        &self,
+        args: RecordArgs,
+        client: &Client,
+        state: &State,
+    ) -> Result<ActiveRecording, ErrorReply> {
         if args.display.is_some() && args.region.is_some() {
             return Err(invalid("pass either a display or a region, not both"));
         }
@@ -143,6 +168,11 @@ impl Recordings {
         let conn = connect_bus(opts.bus_address.as_deref()).await?;
         let timeouts = Timeouts { request: opts.portal_timeout, picker: opts.picker_timeout };
         let started = screencast::start(&conn, restore.as_deref(), timeouts).await?;
+        // Private mode may have come on while the picker was open.
+        if state.private_mode() {
+            started.session.close().await;
+            return Err(crate::consent::private_mode_error());
+        }
 
         if let Some((name, rect)) = &plan.expected
             && !started.stream.matches(rect)
@@ -199,8 +229,13 @@ impl Recordings {
         };
 
         let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let activity = Activity {
+            kind: ActivityKind::Recording,
+            client: client.clone(),
+            target: describe_target(args.display.as_deref(), args.region.as_ref(), true),
+        };
         *self.info.lock().unwrap() =
-            Some(Info { id: id.clone(), path: path.clone(), fps, started: Instant::now() });
+            Some(Info { id: id.clone(), path: path.clone(), fps, started: Instant::now(), activity });
 
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let info = self.info.clone();
