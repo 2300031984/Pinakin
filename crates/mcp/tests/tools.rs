@@ -17,19 +17,23 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
-use support::{Cast, MockPortal, PrivateBus, Reply as Portal};
+use support::{Answer, Cast, MockNotifications, MockPortal, PrivateBus, Reply as Portal};
 use tokio::sync::oneshot;
 
 struct Harness {
     client: RunningService<RoleClient, ()>,
     shots: PathBuf,
     videos: PathBuf,
+    audit: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     daemon: Option<tokio::task::JoinHandle<()>>,
     _portal: MockPortal,
-    _bus: PrivateBus,
+    bus: PrivateBus,
     _tmp: tempfile::TempDir,
 }
+
+/// No approval prompts and no scope rule, for testing the tools themselves.
+const OPEN: &str = "agent_approval = \"never\"\nagent_full_display = true";
 
 fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
     Rect { x, y, width, height }
@@ -58,6 +62,11 @@ async fn connect(server: Pinakin) -> RunningService<RoleClient, ()> {
 
 impl Harness {
     async fn start() -> Harness {
+        Self::start_with(OPEN).await
+    }
+
+    /// A harness whose config has `privacy` as its `[privacy]` section.
+    async fn start_with(privacy: &str) -> Harness {
         let bus = PrivateBus::start();
         let tmp = tempfile::tempdir().unwrap();
         // A 2x shot of the 200x100 logical desktop; the cast shares monitor A.
@@ -75,12 +84,13 @@ impl Harness {
         std::fs::write(
             &config_path,
             format!(
-                "[output]\nscreenshot_dir = \"{}\"\nvideo_dir = \"{}\"\n",
+                "[output]\nscreenshot_dir = \"{}\"\nvideo_dir = \"{}\"\n[privacy]\n{privacy}\n",
                 shots.display(),
                 videos.display()
             ),
         )
         .unwrap();
+        let audit = tmp.path().join("audit.jsonl");
         let opts = Options {
             runtime_dir: tmp.path().join("run/pinakin"),
             config_path,
@@ -90,6 +100,9 @@ impl Harness {
             displays: Arc::new(two_displays()),
             video_source: VideoSource::TestPattern { num_buffers: None },
             restore_tokens: None,
+            audit_log: Some(audit.clone()),
+            approvals: None,
+            approval_timeout: Duration::from_secs(30),
         };
         let Started::Ready(daemon) = server::bind(opts).unwrap() else { panic!("fresh dir") };
         let socket = daemon.socket_path().to_owned();
@@ -102,10 +115,11 @@ impl Harness {
             client,
             shots,
             videos,
+            audit,
             stop: Some(stop),
             daemon: Some(task),
             _portal: portal,
-            _bus: bus,
+            bus,
             _tmp: tmp,
         }
     }
@@ -326,4 +340,79 @@ async fn unreachable_daemon_is_a_structured_error() {
         .unwrap();
     assert_eq!(error_code(&r), "daemon_unavailable");
     let _ = client.cancel().await;
+}
+
+/// The name the test client gives in the MCP handshake.
+fn client_name() -> String {
+    rmcp::model::ClientConfig::default().client_info.name
+}
+
+/// R4: agents must pass a display or region by default.
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_captures_are_refused_by_default() {
+    let h = Harness::start_with("agent_approval = \"never\"").await;
+
+    for tool in ["screenshot", "record_start"] {
+        let r = h.call(tool, json!({})).await;
+        assert_eq!(error_code(&r), "scope_denied", "{tool}");
+        assert!(texts(&r)[0]["error"]["message"].as_str().unwrap().contains("list_displays"));
+    }
+    let r = h.call("screenshot", json!({"display": "B"})).await;
+    assert_eq!(images(&r), [("image/png".to_owned(), 200, 200)]);
+    h.stop().await;
+}
+
+/// 5.3: in private mode every tool returns a clear error, not an empty result.
+#[tokio::test(flavor = "multi_thread")]
+async fn private_mode_is_a_clear_error_for_every_tool() {
+    let h = Harness::start_with("private_mode = true\nagent_approval = \"never\"").await;
+    let calls = [
+        ("screenshot", json!({"display": "A"})),
+        ("record_start", json!({"display": "A"})),
+        ("record_status", json!({})),
+        ("latest_screenshots", json!({})),
+        ("list_displays", json!({})),
+        ("list_captures", json!({})),
+    ];
+    for (tool, args) in calls {
+        let r = h.call(tool, args).await;
+        assert_eq!(error_code(&r), "private_mode", "{tool}");
+    }
+    assert_eq!(count(&h.shots), 0);
+    h.stop().await;
+}
+
+/// The approval prompt and the audit log name the agent by its MCP client name.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_is_named_in_prompts_and_the_audit_log() {
+    let h = Harness::start_with("agent_approval = \"ask-once\"").await;
+    let notes = MockNotifications::start(&h.bus, Answer::Allow).await;
+
+    let r = h.call("screenshot", json!({"display": "A"})).await;
+    assert!(!is_error(&r), "{r:?}");
+    let r = h.call("list_displays", json!({})).await;
+    assert!(!is_error(&r), "{r:?}");
+
+    let name = client_name();
+    let shown = notes.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].0, format!("Allow {name} to see your screen?"));
+
+    let log = pinakin_daemon::audit::read(&h.audit).unwrap();
+    let rows: Vec<_> = log.iter().map(|e| (e.client.clone(), e.tool.clone())).collect();
+    assert_eq!(rows, [(name.clone(), "screenshot".to_owned()), (name, "list_displays".to_owned())]);
+    assert!(log.iter().all(|e| e.kind == pinakin_daemon::protocol::ClientKind::Agent));
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_approval_reaches_the_agent() {
+    let h = Harness::start_with("agent_approval = \"always\"").await;
+    let _notes = MockNotifications::start(&h.bus, Answer::Deny).await;
+
+    let r = h.call("screenshot", json!({"display": "A"})).await;
+
+    assert_eq!(error_code(&r), "consent_denied");
+    assert_eq!(count(&h.shots), 0);
+    h.stop().await;
 }

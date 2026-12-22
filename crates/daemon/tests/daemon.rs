@@ -67,6 +67,9 @@ impl TestDaemon {
             displays: Arc::new(displays),
             video_source,
             restore_tokens: Some(tokens.clone()),
+            audit_log: None,
+            approvals: None,
+            approval_timeout: timeout,
         };
         let Started::Ready(daemon) = server::bind(opts).unwrap() else {
             panic!("a fresh runtime dir cannot have a daemon");
@@ -424,6 +427,9 @@ async fn socket_is_user_only_and_single_instance() {
         displays: Arc::new(two_displays()),
         video_source: VideoSource::TestPattern { num_buffers: None },
         restore_tokens: None,
+        audit_log: None,
+        approvals: None,
+        approval_timeout: TIMEOUT,
     })
     .unwrap();
     assert!(matches!(second, Started::AlreadyRunning));
@@ -453,6 +459,9 @@ async fn stale_socket_is_replaced() {
         displays: Arc::new(two_displays()),
         video_source: VideoSource::TestPattern { num_buffers: None },
         restore_tokens: None,
+        audit_log: None,
+        approvals: None,
+        approval_timeout: TIMEOUT,
     })
     .unwrap() else {
         panic!("no daemon holds the lock");
@@ -719,6 +728,20 @@ async fn daemon_shutdown_finishes_the_recording() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_smallest_allowed_region_records() {
+    let (_bus, _portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 100, 100)).await;
+    let side = pinakin_daemon::recording::MIN_REGION;
+
+    daemon.record(RecordArgs { region: Some(rect(5, 5, side, side)), ..Default::default() }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let saved = daemon.stop_recording(None).await.unwrap();
+
+    let p = ffprobe(&saved.path);
+    assert_eq!((p.width, p.height), (u64::from(side), u64::from(side)), "{p:?}");
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn bad_record_requests_get_structured_errors() {
     let (_bus, _portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
     let cases = [
@@ -731,7 +754,10 @@ async fn bad_record_requests_get_structured_errors() {
         (RecordArgs { dir: Some("relative".into()), ..Default::default() }, "invalid_request"),
         (RecordArgs { display: Some("HDMI-9".into()), ..Default::default() }, "no_display"),
         // Spans monitors A and B.
-        (RecordArgs { region: Some(rect(90, 0, 20, 20)), ..Default::default() }, "invalid_region"),
+        (RecordArgs { region: Some(rect(80, 0, 40, 40)), ..Default::default() }, "invalid_region"),
+        // Smaller than hardware encoders accept.
+        (RecordArgs { region: Some(rect(10, 10, 31, 40)), ..Default::default() }, "invalid_region"),
+        (RecordArgs { region: Some(rect(10, 10, 40, 31)), ..Default::default() }, "invalid_region"),
     ];
     for (args, want) in cases {
         let (code, message) = daemon.record(args.clone()).await.unwrap_err();

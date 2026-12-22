@@ -1,5 +1,6 @@
-//! End-to-end: `pinakin toggle` and `pinakin status` against a daemon that
-//! runs in this test, with a mock ScreenCast portal and a test-pattern source.
+//! End-to-end: `pinakin toggle`, `pinakin private` and `pinakin status`
+//! against a daemon that runs in this test, with a mock ScreenCast portal and
+//! a test-pattern source.
 
 #[path = "../../daemon/tests/support/mod.rs"]
 mod support;
@@ -34,6 +35,9 @@ impl Env {
             displays: Arc::new(Vec::new()),
             video_source: VideoSource::TestPattern { num_buffers: None },
             restore_tokens: None,
+            audit_log: None,
+            approvals: None,
+            approval_timeout: Duration::from_secs(30),
         };
         let Started::Ready(daemon) = server::bind(opts).unwrap() else {
             panic!("fresh runtime dir");
@@ -157,5 +161,41 @@ async fn toggle_rejects_bad_arguments_before_calling_the_daemon() {
         let out = env.toggle(&args).await;
         assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
     }
+    env.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn private_mode_switches_from_the_cli_and_stops_recording() {
+    let bus = PrivateBus::start();
+    let portal_dir = tempfile::tempdir().unwrap();
+    let _portal = MockPortal::with_cast(&bus, Cast::monitor(0, 0, 320, 200), portal_dir.path()).await;
+    let env = Env::start(&bus).await;
+
+    // A recording is running, and status names who is capturing.
+    let out = env.toggle(&[]).await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    let status = stdout(&env.run(&["status"]).await);
+    assert!(status.contains("private mode: off"), "{status}");
+    assert!(status.contains("capturing: recording of a display chosen in the dialog for cli"), "{status}");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    // Switching private mode on stops and saves it.
+    let out = env.run(&["private", "on"]).await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.starts_with("private mode: on\nrecording saved: "), "{text:?}");
+    let status = stdout(&env.run(&["status"]).await);
+    assert!(status.contains("private mode: on") && status.contains("recording: none"), "{status}");
+
+    // Nothing starts while it is on.
+    let out = env.toggle(&[]).await;
+    assert!(!out.status.success());
+    assert!(stderr(&out).starts_with("pinakin: error [private_mode]: "), "{}", stderr(&out));
+
+    // Without an argument it switches.
+    assert_eq!(stdout(&env.run(&["private"]).await), "private mode: off\n");
+    assert_eq!(stdout(&env.run(&["private", "off"]).await), "private mode: off\n");
+    let out = env.run(&["private", "maybe"]).await;
+    assert_eq!(out.status.code(), Some(2));
     env.stop().await;
 }

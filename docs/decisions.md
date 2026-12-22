@@ -169,7 +169,7 @@ Decided by the user on 2026-12-21. `mp4mux` writes 1 s fragments (`fragment-dura
 ### D43. `pinakin mcp` is a stateless client of the daemon
 Each tool is one IPC request, so agents go through the daemon like every other client (R1). The server starts the daemon on the first tool call that needs it, the same way `pinakin shot` does (D15, R17). `initialize` and `tools/list` don't start it. The daemon runs in its own process group, so it outlives the MCP server when the agent shuts that down. The only transport is stdio. The SDK is rmcp 3.16, the official Rust MCP SDK.
 
-### D44. 5.3's audit and private-mode requirements, and R4's scope default, land in M5
+### D44. 5.3's audit and private-mode requirements, and R4's scope default, land in M5 — *done in M5 (D54 to D58)*
 5.3 requires that every tool call be written to the audit log, and that tools fail clearly in private mode. 5.4 and R4 require agents to pass a display or region. The milestone list puts all of these in M5 ("Private mode, approval policy, scope defaults, indicator, audit log"). I read this as an order of work, not a conflict: M4 builds the tools and M5 puts the checks in front of them. Until M5:
 - A `screenshot` with no arguments captures the whole desktop.
 - Nothing is audited.
@@ -216,6 +216,53 @@ New error codes: `path_not_allowed`, `not_found`, `invalid_timestamp`, `media_er
 - `crates/mcp/tests/tools.rs` drives the server in-process with an rmcp client over a pipe, against a daemon and the mock portal (R14).
 - `crates/cli/tests/mcp.rs` runs the `pinakin mcp` binary as a child process. It checks that the first tool call starts the daemon, that the daemon outlives the server, that stdout carries only JSON-RPC even with `--verbose`, and that closing stdin ends the server.
 
+## M5
+
+### D53. Requests name their client
+A request may carry `"client": {"kind": "user" | "agent", "name", "tool"?}` next to `cmd`. `pinakin mcp` sends `agent`, with the MCP client's own name from the handshake (e.g. `claude-code`, `codex-mcp-client`) and the tool. The CLI sends `user` named `cli`. A request without a client counts as the user, so scripts and older clients keep working. The client is self-declared: the socket is user-only (section 6), so every client is one of the user's own programs. The rules below govern agents acting through Pinakin; they are not a boundary against other programs running as the user.
+
+### D54. Private mode
+- It is held by the daemon. It starts from `[privacy] private_mode` (5.5) and is switched with the IPC command `set_private_mode {on?}`, where no value toggles it.
+- `pinakin private [on|off]` is a new CLI command, so a keybind can switch it. Without an argument it toggles. Section 4 lists the CLI commands without it, but 5.4 needs a switch before the M6 UI exists.
+- While it is on, every agent request fails with `private_mode` (5.3: "a clear error, not an empty result"). The user's `screenshot` and `record_start` fail the same way. The user can still list, read status and stop recordings.
+- Switching it on stops and saves a running recording, and the reply includes that recording.
+- A screenshot or recording that was already waiting for the portal when it came on is discarded.
+- 5.3's "if the daemon is paused" is read as private mode. There is no other pause.
+- The runtime state is not saved: a restarted daemon starts from the config value again.
+- Agents cannot switch it (`agent_not_allowed`).
+
+### D55. Scope for agents (R4)
+An agent's `screenshot` or `record_start` without a `display` or `region` fails with `scope_denied`. `[privacy] agent_full_display = true` (a new key) allows it, as R4 asks. "Full display" is read as "everything": all monitors for a screenshot, or the monitor picked in the dialog for a recording. Passing a whole monitor by name is always allowed. The user's own captures have no scope rule.
+
+### D56. Approval: desktop notifications, per client name (R3)
+Approval uses the README's values: `ask-once` (the default), `always` or `never`. 5.4's "per agent session" is covered by `ask-once`, since an agent's name stays the same across sessions.
+- **What needs approval:** agent requests that capture or show captures: `screenshot`, `record_start`, `list_captures` (which also backs `latest_screenshots`) and `extract_frames`. `list_displays`, `record_status` and `record_stop` don't.
+- **How Pinakin asks:** a desktop notification titled "Allow <name> to see your screen?", with Allow and Deny buttons. Until M6 there is no UI to ask in.
+- **Answers:**
+  - Allow lets the request run.
+  - Deny or dismissing the notification gives `consent_denied`. A refusal isn't remembered, so the next request asks again.
+  - No answer within 60 s gives `approval_timeout`, and the notification is closed.
+  - A notification server without action buttons, or none at all, gives `approval_unavailable`. The message points to `agent_approval = "never"`.
+- **Remembering:** `ask-once` keeps the names it allowed in `$XDG_STATE_HOME/pinakin/approvals.json` (0600). Deleting the file, or a name in it, makes Pinakin ask again. M6 can show and revoke these.
+- **One prompt at a time:** prompts are serialized, so a new agent's parallel requests show one prompt.
+- **Allow before close:** servers send ActionInvoked, then NotificationClosed. The daemon reads actions first, and after a close it waits 200 ms for an action that may still arrive. An Allow therefore never reads as a dismissal.
+
+### D57. The indicator is data in `status` until M6
+`status` gains `private_mode`, plus `active`: one entry per capture in progress, giving its kind, client and target, such as "display eDP-1" or "region 0,0 800x600". `pinakin status` prints them. The M6 tray and UI show them. A screenshot appears in `active` from its portal call until the file is saved.
+
+### D58. Audit log
+- **Where:** `$XDG_STATE_HOME/pinakin/audit.jsonl` (0600, in a 0700 folder), one JSON object per line.
+- **Format:** `{"time", "kind", "client", "tool", "args", "result": {"ok": {...}} | {"error": {"code", "message"}}}`.
+- **What `tool` holds:** the MCP tool name for agents, and the IPC command for users.
+- **What `args` holds:** the request's fields without unset values.
+- **What `result` holds:** paths, sizes, ids and counts. It never holds image data: `extract_frames` logs only the number of frames.
+- **What is logged:** every request is logged, including refused ones, except the user's `status`, which the app will poll. Every agent call is logged (5.3, the M5 exit criterion).
+- **Retention:** entries older than `audit_log_days` are dropped when the first request after start is logged, then at most once a day. 0 keeps everything.
+- **Write failures:** a failed write is logged as a warning and does not fail the request, which has already run.
+
+### D59. Recording regions are at least 32×32 (fixes an M3 bug)
+The VA-API H.264 encoders on the build machine refuse frames under 32 pixels on a side, while x264 accepts them. Since M3, a smaller region started and then failed at stop with `recording_failed`. `record_start` now refuses such regions up front with `invalid_region`. The limit is in logical units, which is at least as many pixels at scale 1 or more. Screenshots have no minimum.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -227,7 +274,8 @@ New error codes: `path_not_allowed`, `not_found`, `invalid_timestamp`, `media_er
 - **O7. CPU use is not measured yet (section 6).** Method: record 60 s of 1080p30 with a changing screen, and run `pidstat -u -p $(cat $XDG_RUNTIME_DIR/pinakin/daemon.lock) 1 60` alongside it. Report the average `%CPU` (100% = one core) and the encoder used (logged at `info`). The target is under 15% with hardware encoding.
 - **O8.** *Closed by D41.*
 - **O9.** *Closed by D42.*
-- **O10. M4 is not yet checked with a live agent.** The automated tests cover every tool. The exit criterion still has to be run by hand: the agent captures a screenshot, sees the image, and makes a UI change that shows in the next capture. Run it with Claude Code first, then Codex, which is not installed on the build machine. See "Manual M4 check" below.
+- **O10. M4 is not yet checked with a live agent.** The user waived this for now (2026-12-21) to go on to M5 and M6. The automated tests cover every tool. The exit criterion still has to be run by hand: the agent captures a screenshot, sees the image, and makes a UI change that shows in the next capture. Run it with Claude Code first, then Codex, which is not installed on the build machine. See "Manual M4 check" below.
+- **O11. M5's approval prompt is not yet checked on a real notification server.** The tests use a mock. The build machine runs noctalia, which reports action buttons. See "Manual M5 check" below.
 
 ## Manual M3 check
 
@@ -242,7 +290,7 @@ Run this on each compositor:
 
 ## Manual M4 check
 
-Screenshots taken here go to the agent's model provider. Until M5 (D44), keep the capture small by asking for a `display` or `region`.
+Screenshots taken here go to the agent's model provider. Since M5, agents must pass a `display` or `region` (D55), and the first capture by each agent shows an approval prompt (D56).
 
 1. Install the binary with `cargo install --path crates/cli`, which puts `pinakin` in `~/.cargo/bin`.
 2. Claude Code: `claude mcp add --scope user pinakin -- pinakin mcp`, then check that `claude mcp list` shows it connected.
@@ -255,3 +303,12 @@ Screenshots taken here go to the agent's model provider. Until M5 (D44), keep th
    args = ["mcp"]
    ```
 6. Note any result the agent reports as too large, with the tool and arguments. D45's limits may need tuning.
+
+## Manual M5 check
+
+1. `pinakin private on`, then `pinakin shot`. It fails with `[private_mode]`. `pinakin status` shows `private mode: on`. Run `pinakin private off` afterwards.
+2. Start a recording with `pinakin toggle`, then run `pinakin private`. The recording is saved, and private mode comes on.
+3. After the M4 setup, ask Claude Code for a screenshot of one display. A notification asks "Allow claude-code to see your screen?". Click Allow. A second screenshot doesn't ask again.
+4. Remove the agent from `~/.local/state/pinakin/approvals.json`, ask again, and click Deny. The agent reports `consent_denied`.
+5. Ask the agent for a screenshot without naming a display. It gets `scope_denied` and should retry with a display.
+6. `tail -n 5 ~/.local/state/pinakin/audit.jsonl` shows each call with the agent's name, and no image data.

@@ -5,8 +5,8 @@ use std::future::Future;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use pinakin_core::geometry::resolve_target;
@@ -16,11 +16,14 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 
+use crate::approval::Approvals;
+use crate::audit::{self, AuditLog};
 use crate::protocol::{
-    ErrorReply, MAX_REQUEST_BYTES, Reply, Request, Response, ScreenshotArgs, Status,
+    Activity, ActivityKind, Client, Envelope, ErrorReply, MAX_REQUEST_BYTES, PrivateArgs,
+    PrivateState, Reply, Request, Response, ScreenshotArgs, Status, StopArgs, describe_target,
 };
-use crate::library;
 use crate::recording::{Recordings, VideoSource};
+use crate::{consent, library};
 
 /// Source of the monitor layout. Real daemons ask Wayland; tests use a fixed list.
 pub trait DisplaySource: Send + Sync + 'static {
@@ -57,6 +60,12 @@ pub struct Options {
     pub video_source: VideoSource,
     /// File for ScreenCast restore tokens; `None` keeps none.
     pub restore_tokens: Option<PathBuf>,
+    /// The audit log; `None` keeps none.
+    pub audit_log: Option<PathBuf>,
+    /// Agents allowed under `ask-once`; `None` remembers none.
+    pub approvals: Option<PathBuf>,
+    /// How long an approval prompt waits for the user.
+    pub approval_timeout: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -90,6 +99,9 @@ impl Options {
             displays: Arc::new(WaylandDisplays),
             video_source: VideoSource::PipeWire,
             restore_tokens: pinakin_core::screencast::TokenStore::default_path(),
+            audit_log: AuditLog::default_path(),
+            approvals: Approvals::default_path(),
+            approval_timeout: crate::approval::APPROVAL_TIMEOUT,
         })
     }
 }
@@ -113,7 +125,19 @@ pub(crate) struct State {
     /// Portal captures run one at a time.
     capture_lock: Mutex<()>,
     pending: AtomicUsize,
-    recordings: Recordings,
+    pub(crate) recordings: Recordings,
+    private: AtomicBool,
+    pub(crate) approvals: Approvals,
+    audit: AuditLog,
+    /// Screenshots being taken, for the indicator.
+    shots: StdMutex<Vec<(u64, Activity)>>,
+    next_shot: AtomicU64,
+}
+
+impl State {
+    pub(crate) fn private_mode(&self) -> bool {
+        self.private.load(Ordering::SeqCst)
+    }
 }
 
 /// Takes the single-instance lock and binds the socket. Must be called inside
@@ -158,16 +182,29 @@ pub fn bind(opts: Options) -> Result<Started, StartError> {
     fs::set_permissions(&socket_path, Permissions::from_mode(0o600))
         .map_err(io_err(format!("securing {}", socket_path.display())))?;
 
-    tracing::info!(socket = %socket_path.display(), "daemon listening");
+    // The config's private_mode is the state at start (5.5).
+    let private = match Config::load(&opts.config_path) {
+        Ok(c) => c.privacy.private_mode,
+        Err(e) => {
+            tracing::warn!(error = %e, "config is invalid; private mode starts off");
+            false
+        }
+    };
+    tracing::info!(socket = %socket_path.display(), private, "daemon listening");
     Ok(Started::Ready(Daemon {
         listener,
         socket_path,
         state: Arc::new(State {
+            approvals: Approvals::new(opts.approvals.clone(), opts.approval_timeout),
+            audit: AuditLog::new(opts.audit_log.clone()),
             opts,
             started: Instant::now(),
             capture_lock: Mutex::new(()),
             pending: AtomicUsize::new(0),
             recordings: Recordings::default(),
+            private: AtomicBool::new(private),
+            shots: StdMutex::new(Vec::new()),
+            next_shot: AtomicU64::new(0),
         }),
         _lock: lock,
     }))
@@ -209,8 +246,8 @@ async fn serve(stream: UnixStream, state: &State) {
             "invalid_request",
             "request must be one JSON line under 64 KiB",
         )),
-        Ok(_) => match serde_json::from_str::<Request>(&line) {
-            Ok(request) => handle(request, state).await,
+        Ok(_) => match serde_json::from_str::<Envelope>(&line) {
+            Ok(envelope) => handle(envelope, state).await,
             Err(e) => Response::Error(ErrorReply::new("invalid_request", e.to_string())),
         },
         Err(e) => {
@@ -225,34 +262,101 @@ async fn serve(stream: UnixStream, state: &State) {
     }
 }
 
-async fn handle(request: Request, state: &State) -> Response {
-    let result = match request {
-        Request::Status => Ok(Reply::Status(status(state))),
-        Request::Screenshot(args) => screenshot(args, state).await.map(Reply::Screenshot),
-        Request::RecordStart(args) => {
-            state.recordings.start(args, state).await.map(Reply::RecordingStarted)
-        }
-        Request::RecordStop(args) => state.recordings.stop(args).await.map(Reply::RecordingSaved),
-        Request::ListDisplays => library::displays(state).await.map(Reply::Displays),
-        Request::ListCaptures(args) => library::list_captures(args, state).await.map(Reply::Captures),
-        Request::ExtractFrames(args) => library::extract_frames(args, state).await.map(Reply::Frames),
+async fn handle(envelope: Envelope, state: &State) -> Response {
+    let Envelope { client, request } = envelope;
+    let audited = audit::is_audited(&client, &request).then(|| request.clone());
+    let result = match consent::check(&client, &request, state).await {
+        Ok(()) => dispatch(&client, request, state).await,
+        Err(e) => Err(e),
     };
+    if let Some(request) = audited {
+        let keep_days = Config::load(&state.opts.config_path)
+            .map(|c| c.privacy.audit_log_days)
+            .unwrap_or_else(|_| pinakin_core::config::Privacy::default().audit_log_days);
+        let entry = audit::Entry::new(chrono::Local::now(), &client, &request, &result);
+        state.audit.record(entry, keep_days).await;
+    }
     match result {
         Ok(reply) => Response::Ok(reply),
         Err(e) => {
-            tracing::info!(code = %e.code, message = %e.message, "request failed");
+            tracing::info!(code = %e.code, message = %e.message, client = %client.name, "request failed");
             Response::Error(e)
         }
     }
 }
 
+async fn dispatch(client: &Client, request: Request, state: &State) -> Result<Reply, ErrorReply> {
+    match request {
+        Request::Status => Ok(Reply::Status(status(state))),
+        Request::Screenshot(args) => screenshot(args, client, state).await.map(Reply::Screenshot),
+        Request::RecordStart(args) => {
+            state.recordings.start(args, client, state).await.map(Reply::RecordingStarted)
+        }
+        Request::RecordStop(args) => state.recordings.stop(args).await.map(Reply::RecordingSaved),
+        Request::ListDisplays => library::displays(state).await.map(Reply::Displays),
+        Request::ListCaptures(args) => library::list_captures(args, state).await.map(Reply::Captures),
+        Request::ExtractFrames(args) => library::extract_frames(args, state).await.map(Reply::Frames),
+        Request::SetPrivateMode(args) => Ok(Reply::PrivateMode(set_private(args, state).await)),
+    }
+}
+
+/// Switches private mode. Switching it on stops any recording first.
+async fn set_private(args: PrivateArgs, state: &State) -> PrivateState {
+    let on = match args.on {
+        Some(on) => {
+            state.private.store(on, Ordering::SeqCst);
+            on
+        }
+        None => !state.private.fetch_xor(true, Ordering::SeqCst),
+    };
+    tracing::info!(on, "private mode switched");
+    let stopped = if on {
+        match state.recordings.stop(StopArgs::default()).await {
+            Ok(saved) => Some(saved),
+            Err(e) if e.code == "not_recording" => None,
+            Err(e) => {
+                tracing::warn!(code = %e.code, "the recording failed as private mode stopped it");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    PrivateState { on, stopped }
+}
+
 fn status(state: &State) -> Status {
+    let mut active: Vec<Activity> =
+        state.shots.lock().unwrap().iter().map(|(_, a)| a.clone()).collect();
+    active.extend(state.recordings.activity());
     Status {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         pid: std::process::id(),
         uptime_secs: state.started.elapsed().as_secs(),
         captures_pending: state.pending.load(Ordering::SeqCst),
         recordings: state.recordings.status(),
+        private_mode: state.private_mode(),
+        active,
+    }
+}
+
+/// Lists a screenshot in `status` while it is being taken.
+struct Shooting<'a> {
+    state: &'a State,
+    id: u64,
+}
+
+impl<'a> Shooting<'a> {
+    fn new(state: &'a State, activity: Activity) -> Self {
+        let id = state.next_shot.fetch_add(1, Ordering::SeqCst);
+        state.shots.lock().unwrap().push((id, activity));
+        Shooting { state, id }
+    }
+}
+
+impl Drop for Shooting<'_> {
+    fn drop(&mut self) {
+        self.state.shots.lock().unwrap().retain(|(id, _)| *id != self.id);
     }
 }
 
@@ -273,10 +377,16 @@ impl Drop for Pending<'_> {
 
 async fn screenshot(
     args: ScreenshotArgs,
+    client: &Client,
     state: &State,
 ) -> Result<pinakin_core::Capture, ErrorReply> {
     let _pending = Pending::new(&state.pending);
     let opts = &state.opts;
+    let activity = Activity {
+        kind: ActivityKind::Screenshot,
+        client: client.clone(),
+        target: describe_target(args.display.as_deref(), args.region.as_ref(), false),
+    };
 
     let target = match (args.display, args.region) {
         (Some(_), Some(_)) => {
@@ -316,9 +426,18 @@ async fn screenshot(
     };
 
     let _turn = state.capture_lock.lock().await;
+    // Private mode may have come on while this request waited.
+    if state.private_mode() {
+        return Err(consent::private_mode_error());
+    }
+    let _shooting = Shooting::new(state, activity);
     let conn = connect_bus(opts.bus_address.as_deref()).await?;
     let capture = take_screenshot(&conn, &shot).await?;
-    tracing::info!(path = %capture.path.display(), "screenshot saved");
+    if state.private_mode() {
+        let _ = fs::remove_file(&capture.path);
+        return Err(consent::private_mode_error());
+    }
+    tracing::info!(path = %capture.path.display(), client = %client.name, "screenshot saved");
     Ok(capture)
 }
 

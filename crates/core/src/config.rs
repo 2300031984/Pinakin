@@ -99,8 +99,13 @@ impl Default for Recording {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Privacy {
+    /// Private mode when the daemon starts; it can be switched at runtime.
     pub private_mode: bool,
     pub agent_approval: AgentApproval,
+    /// Let agents capture everything (all displays, or the monitor picked in
+    /// the dialog) without passing a display or region (R4).
+    pub agent_full_display: bool,
+    /// Days of audit log kept; 0 keeps everything.
     pub audit_log_days: u32,
 }
 
@@ -109,6 +114,7 @@ impl Default for Privacy {
         Privacy {
             private_mode: false,
             agent_approval: AgentApproval::AskOnce,
+            agent_full_display: false,
             audit_log_days: 30,
         }
     }
@@ -181,6 +187,7 @@ mod tests {
         assert_eq!(c.privacy.agent_approval, AgentApproval::AskOnce);
         assert_eq!(c.privacy.audit_log_days, 30);
         assert!(!c.privacy.private_mode);
+        assert!(!c.privacy.agent_full_display);
     }
 
     #[test]
@@ -221,6 +228,7 @@ fps = 60
 [privacy]
 private_mode = true
 agent_approval = "always"
+agent_full_display = true
 audit_log_days = 7
 "#,
         )
@@ -231,6 +239,7 @@ audit_log_days = 7
         assert!(c.privacy.private_mode);
         assert_eq!(c.privacy.agent_approval, AgentApproval::Always);
         assert_eq!(c.privacy.audit_log_days, 7);
+        assert!(c.privacy.agent_full_display);
         assert_eq!(c.hotkeys["screenshot"], "Super+Shift+S");
     }
 
