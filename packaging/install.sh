@@ -20,6 +20,7 @@ with_deps=1
 build=1
 uninstall=0
 assume_yes=0
+verbose=0
 
 usage() {
   cat <<'EOF'
@@ -31,6 +32,7 @@ Usage: install.sh [options]
   --prefix DIR    install under DIR instead of ~/.local
   --yes           don't ask before installing packages
   --uninstall     remove what this script installed
+  -v, --verbose   show the full output of every step (it goes to a log otherwise)
   -h, --help      show this help
 EOF
 }
@@ -44,6 +46,7 @@ while [ $# -gt 0 ]; do
     --prefix=*) prefix="${1#--prefix=}" ;;
     --yes|-y) assume_yes=1 ;;
     --uninstall) uninstall=1 ;;
+    -v|--verbose) verbose=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "install.sh: unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -52,8 +55,77 @@ done
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
-warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*" >&2; }
+die() { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
+ok() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+
+# Each step's own output goes to this log, not the terminal (unless
+# --verbose). A failed step prints the end of the log.
+log="${XDG_STATE_HOME:-${HOME}/.local/state}/pinakin/install.log"
+mkdir -p "$(dirname "$log")"
+: > "$log"
+
+# The terminal, for questions: stdin is the script itself under `curl | bash`.
+tty_ok=0
+if [ -t 1 ] && { : < /dev/tty; } 2>/dev/null; then tty_ok=1; fi
+
+elapsed() {
+  local s=$1
+  if [ "$s" -ge 60 ]; then printf '%dm %02ds' $((s / 60)) $((s % 60)); else printf '%ds' "$s"; fi
+}
+
+spin_pid=
+stop_spinner() {
+  if [ -n "$spin_pid" ]; then
+    kill "$spin_pid" 2>/dev/null || true
+    wait "$spin_pid" 2>/dev/null || true
+    spin_pid=
+    printf '\r\033[K'
+  fi
+}
+trap stop_spinner EXIT
+trap 'exit 130' INT TERM
+
+spinner() {
+  local label=$1 start=$2 frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏' i=0
+  while :; do
+    printf '\r  \033[36m%s\033[0m %s \033[2m%s\033[0m\033[K' "${frames:i++%10:1}" "$label" "$(elapsed $((SECONDS - start)))"
+    sleep 0.1
+  done
+}
+
+# step "Label" command...: runs the command with its output in the log,
+# shows a spinner meanwhile, then prints ✓ or ✗. The command reads
+# /dev/null, so under `curl | bash` it can't eat the rest of the script.
+step() {
+  local label=$1; shift
+  printf '\n==> %s\n' "$label" >> "$log"
+  if [ "$verbose" = 1 ]; then
+    bold "$label"
+    if "$@" < /dev/null 2>&1 | tee -a "$log"; then return 0; else die "$label failed (log: $log)"; fi
+  fi
+  local start=$SECONDS status=0
+  if [ -t 1 ]; then spinner "$label" "$start" & spin_pid=$!; fi
+  "$@" < /dev/null >> "$log" 2>&1 || status=$?
+  stop_spinner
+  local took=$((SECONDS - start))
+  if [ "$status" = 0 ]; then
+    if [ "$took" -ge 5 ]; then ok "$label $(printf '\033[2m(%s)\033[0m' "$(elapsed "$took")")"; else ok "$label"; fi
+    return 0
+  fi
+  printf '  \033[31m✗\033[0m %s\n\n' "$label" >&2
+  tail -n 25 "$log" | sed 's/^/    /' >&2
+  printf '\n  The full log is in %s\n' "$log" >&2
+  exit 1
+}
+
+# Asks for sudo's password once, on the terminal, before a quiet step.
+need_sudo() {
+  [ "$(id -u)" = 0 ] && return 0
+  sudo -n true 2>/dev/null && return 0
+  printf '  Installing packages needs your password.\n'
+  sudo -v < /dev/tty || die "sudo failed"
+}
 
 bindir="${prefix}/bin"
 appdir="${prefix}/share/applications"
@@ -63,8 +135,9 @@ icondir="${prefix}/share/icons/hicolor/512x512/apps"
 
 if [ "$uninstall" = 1 ]; then
   bold "Removing Pinakin from ${prefix}"
-  rm -fv "${bindir}/pinakin" "${bindir}/pinakin-app" \
+  rm -f "${bindir}/pinakin" "${bindir}/pinakin-app" \
     "${appdir}/io.github.youngoat911.pinakin.desktop" "${icondir}/pinakin.png"
+  ok "Removed pinakin, pinakin-app and the menu entry"
   info "Your captures, config (~/.config/pinakin) and logs (~/.local/state/pinakin) are kept."
   exit 0
 fi
@@ -119,28 +192,49 @@ portal_backend() {
   esac
 }
 
-pkg_install() {
-  local yes=()
+# Whether a package is installed already.
+installed() {
   case "$family" in
-    arch) [ "$assume_yes" = 1 ] && yes=(--noconfirm); sudo pacman -S --needed "${yes[@]}" "$@" ;;
-    fedora) [ "$assume_yes" = 1 ] && yes=(-y); sudo dnf install "${yes[@]}" "$@" ;;
-    debian) [ "$assume_yes" = 1 ] && yes=(-y); sudo apt-get update && sudo apt-get install "${yes[@]}" "$@" ;;
-    suse) [ "$assume_yes" = 1 ] && yes=(-y); sudo zypper install "${yes[@]}" "$@" ;;
+    arch) pacman -Q "$1" >/dev/null 2>&1 ;;
+    fedora|suse) rpm -q "$1" >/dev/null 2>&1 ;;
+    debian) dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed' ;;
+    *) return 1 ;;
+  esac
+}
+
+pkg_install() {
+  case "$family" in
+    arch) sudo pacman -S --needed --noconfirm "$@" ;;
+    # A broken third-party repo shouldn't stop the install.
+    fedora) sudo dnf install -y --setopt=skip_if_unavailable=True "$@" ;;
+    debian) sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
+    suse) sudo zypper --non-interactive install "$@" ;;
   esac
 }
 
 if [ "$with_deps" = 1 ]; then
-  bold "Installing system packages"
   if [ "$family" = unknown ]; then
-    warn "unknown distro: install GStreamer (with the PipeWire plugin), xdg-desktop-portal and, for the app, WebKitGTK 4.1 yourself, then rerun with --no-deps."
+    warn "Unknown distro: install GStreamer (with the PipeWire plugin), xdg-desktop-portal and, for the app, WebKitGTK 4.1 yourself, then rerun with --no-deps."
   else
-    # shellcheck disable=SC2046
-    pkg_install $(packages) || die "installing packages failed"
     backend="$(portal_backend)"
-    if [ -n "$backend" ]; then
-      info "Your compositor uses ${backend} for screenshots and screen sharing."
-      pkg_install "$backend" || warn "couldn't install ${backend}; install it yourself (see the README's Portal backends)."
+    missing=()
+    # shellcheck disable=SC2046
+    for pkg in $(packages) $backend; do
+      installed "$pkg" || missing+=("$pkg")
+    done
+    if [ "${#missing[@]}" = 0 ]; then
+      ok "System packages are already installed"
+    else
+      printf '  These packages are needed: %s\n' "${missing[*]}"
+      if [ "$assume_yes" = 0 ] && [ "$tty_ok" = 1 ]; then
+        printf '  Install them? [Y/n] '
+        read -r answer < /dev/tty || answer=n
+        case "$answer" in [nN]*) die "Stopped. Install them yourself, then rerun with --no-deps." ;; esac
+      fi
+      need_sudo
+      step "Installing ${#missing[@]} system package(s)" pkg_install "${missing[@]}"
     fi
+    if [ -n "$backend" ]; then info "Screen sharing goes through ${backend}."; fi
   fi
 fi
 
@@ -157,21 +251,26 @@ if [ -f "${HOME}/.cargo/env" ]; then
 fi
 
 have_rust="$(rustc --version 2>/dev/null | awk '{print $2}' || true)"
-if [ -z "$have_rust" ]; then
-  bold "Installing Rust with rustup"
+install_rustup() {
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+}
+
+if [ -z "$have_rust" ]; then
+  step "Installing Rust" install_rustup
   # shellcheck disable=SC1091
   . "${HOME}/.cargo/env"
 elif ! version_ge "$have_rust" "$need_rust"; then
   if command -v rustup >/dev/null; then
-    bold "Updating Rust (have ${have_rust}, need ${need_rust})"
-    rustup update stable
+    step "Updating Rust from ${have_rust}" rustup update stable
   else
     die "Rust ${have_rust} is too old; Pinakin needs ${need_rust}. Update it, or install rustup."
   fi
+else
+  ok "Rust ${have_rust}"
 fi
 
 if [ "$build" = 0 ]; then
+  printf '\n'
   bold "Done: the build tools are installed."
   info "Build with: cargo build --workspace    Test with: cargo test --workspace"
   exit 0
@@ -185,12 +284,11 @@ if [ -n "$script_dir" ] && [ -f "${script_dir}/../Cargo.toml" ] && grep -q 'crat
 else
   # Piped from curl: fetch the source.
   src="${XDG_DATA_HOME:-${HOME}/.local/share}/pinakin/src"
-  bold "Fetching the source into ${src}"
   if [ -d "${src}/.git" ]; then
-    git -C "$src" pull --ff-only
+    step "Updating the source" git -C "$src" pull --ff-only
   else
     mkdir -p "$(dirname "$src")"
-    git clone --depth 1 "$REPO_URL" "$src"
+    step "Downloading the source" git clone --depth 1 "$REPO_URL" "$src"
   fi
 fi
 
@@ -199,12 +297,9 @@ fi
 cd "$src"
 crates=(-p pinakin-cli)
 [ "$with_app" = 1 ] && crates+=(-p pinakin-app)
-bold "Building (this takes a few minutes the first time)"
-cargo build --release --locked "${crates[@]}"
+step "Building Pinakin (a few minutes the first time)" cargo build --release --locked "${crates[@]}"
 
-bold "Installing into ${prefix}"
 install -Dm755 target/release/pinakin "${bindir}/pinakin"
-info "${bindir}/pinakin"
 if [ "$with_app" = 1 ]; then
   install -Dm755 target/release/pinakin-app "${bindir}/pinakin-app"
   install -Dm644 app/src-tauri/icons/icon.png "${icondir}/pinakin.png"
@@ -222,28 +317,29 @@ Categories=AudioVideo;Video;Recorder;
 Keywords=screenshot;screen;recording;capture;mcp;agent;
 StartupWMClass=pinakin-app
 EOF
-  info "${bindir}/pinakin-app, with a menu entry"
   command -v update-desktop-database >/dev/null && update-desktop-database -q "$appdir" 2>/dev/null || true
+  ok "Installed pinakin and pinakin-app in ${bindir/#$HOME/\~}, with a menu entry"
+else
+  ok "Installed pinakin in ${bindir/#$HOME/\~}"
 fi
 
 # ---------- Checks ----------
 
 if command -v gst-inspect-1.0 >/dev/null && ! gst-inspect-1.0 x264enc >/dev/null 2>&1 \
   && ! gst-inspect-1.0 vah264enc >/dev/null 2>&1; then
-  warn "no H.264 encoder found: recordings need x264enc (gstreamer plugins-ugly) or vah264enc (VA-API driver)."
+  warn "No H.264 encoder found: recordings need x264enc (GStreamer plugins-ugly) or vah264enc (a VA-API driver)."
 fi
 case ":${PATH}:" in
   *":${bindir}:"*) ;;
-  *) warn "${bindir} isn't on your PATH. Add it, e.g.: echo 'export PATH=\"${bindir}:\$PATH\"' >> ~/.profile" ;;
+  *) warn "${bindir} isn't on your PATH. Add it with: echo 'export PATH=\"${bindir}:\$PATH\"' >> ~/.profile" ;;
 esac
 
+printf '\n'
 bold "Pinakin is installed."
-cat <<EOF
-  pinakin shot          take a screenshot
-  pinakin toggle        start or stop a recording
-  pinakin-app           open the window (Settings > Shortcuts has binds to paste,
-                        Settings > Connect agents connects Claude Code or Codex)
-  pinakin mcp           the MCP server, for agents
-
-  Uninstall with: install.sh --uninstall (in packaging/ of the source)
-EOF
+if [ "$with_app" = 1 ]; then
+  info "Open Pinakin from your app menu, or run: pinakin-app"
+fi
+info "From a terminal: pinakin shot, pinakin toggle (start or stop recording)"
+uninstall_cmd="${src}/packaging/install.sh --uninstall"
+[ "$prefix" = "${HOME}/.local" ] || uninstall_cmd+=" --prefix ${prefix}"
+info "Remove it with: ${uninstall_cmd}"

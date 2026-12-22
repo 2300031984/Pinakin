@@ -62,8 +62,9 @@ Options:
 | `--prefix DIR` | Installs under `DIR` instead of `~/.local` |
 | `--yes` | Doesn't ask before installing packages |
 | `--uninstall` | Removes what the script installed; keeps your captures and config |
+| `--verbose` | Shows the full output of every step |
 
-It also installs the portal backend for your compositor if it can tell which one you run. It warns if `~/.local/bin` isn't on your `PATH`, or if no H.264 encoder is found.
+It installs only the packages you're missing, and the portal backend for your compositor if it can tell which one you run. Each step shows as one line; the output of the package manager, git and cargo goes to `~/.local/state/pinakin/install.log`, and if a step fails the script prints the end of that log. It warns if `~/.local/bin` isn't on your `PATH`, or if no H.264 encoder is found.
 
 To build by hand instead:
 
