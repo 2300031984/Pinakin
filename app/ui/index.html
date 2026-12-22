@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Pinakin</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <div class="app">
+    <nav class="sidebar" aria-label="Pinakin">
+      <div class="brand" data-icon="logo">Pinakin</div>
+      <ul class="nav">
+        <li><a href="#home" data-icon="home" title="Home (Ctrl+1)">Home</a></li>
+        <li><a href="#gallery" data-icon="gallery" title="Gallery (Ctrl+2)">Gallery</a></li>
+        <li><a href="#activity" data-icon="activity" title="Agent activity (Ctrl+3)">Agent activity</a></li>
+        <li><a href="#settings" data-icon="settings" title="Settings (Ctrl+4)">Settings</a></li>
+      </ul>
+      <div class="spacer"></div>
+      <section class="daemon" id="daemon" aria-label="Daemon"></section>
+    </nav>
+    <main class="main" id="main"></main>
+  </div>
+  <div class="toasts" id="toasts" role="region" aria-label="Notifications"></div>
+</body>
+</html>

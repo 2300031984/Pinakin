@@ -1,7 +1,9 @@
 //! Client side of the IPC socket, used by the CLI and the MCP server.
 
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -38,6 +40,23 @@ impl ClientError {
             ClientError::Io(_) | ClientError::Protocol(_) => "daemon_protocol",
         }
     }
+}
+
+/// Starts `exe daemon` detached from the caller: in its own process group,
+/// with stdin, stdout and stderr closed, so the daemon and its recordings
+/// outlive the CLI, the MCP server or the UI that started it.
+pub fn spawn_daemon(exe: &Path, verbose: bool) -> io::Result<()> {
+    let mut cmd = Command::new(exe);
+    cmd.arg("daemon");
+    if verbose {
+        cmd.arg("--verbose");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
 }
 
 async fn connect(socket: &Path) -> Result<UnixStream, ClientError> {

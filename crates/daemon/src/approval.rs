@@ -54,7 +54,7 @@ impl Approvals {
 
     /// `$XDG_STATE_HOME/pinakin/approvals.json`.
     pub fn default_path() -> Option<PathBuf> {
-        dirs::state_dir().map(|d| d.join("pinakin/approvals.json"))
+        default_path()
     }
 
     /// Succeeds when `client` may go ahead with `what` (e.g. "take a
@@ -94,13 +94,7 @@ impl Approvals {
 
     fn load(&self) -> Remembered {
         let Some(path) = &self.store else { return Remembered::default() };
-        match fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "approvals file is unreadable; asking again");
-                Remembered::default()
-            }),
-            Err(_) => Remembered::default(),
-        }
+        load(path)
     }
 
     fn is_remembered(&self, client: &str) -> bool {
@@ -115,6 +109,37 @@ impl Approvals {
             tracing::warn!(error = %e, "saving approvals failed; Pinakin will ask again");
         }
     }
+}
+
+/// `$XDG_STATE_HOME/pinakin/approvals.json`.
+pub fn default_path() -> Option<PathBuf> {
+    dirs::state_dir().map(|d| d.join("pinakin/approvals.json"))
+}
+
+fn load(path: &Path) -> Remembered {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "approvals file is unreadable; asking again");
+            Remembered::default()
+        }),
+        Err(_) => Remembered::default(),
+    }
+}
+
+/// The clients allowed under `ask-once`: name to RFC 3339 time allowed.
+pub fn remembered(path: &Path) -> BTreeMap<String, String> {
+    load(path).clients
+}
+
+/// Forgets `client`, so Pinakin asks again on its next capture. Returns
+/// whether it was remembered.
+pub fn forget(path: &Path, client: &str) -> io::Result<bool> {
+    let mut remembered = load(path);
+    if remembered.clients.remove(client).is_none() {
+        return Ok(false);
+    }
+    save(path, &remembered)?;
+    Ok(true)
 }
 
 fn save(path: &Path, remembered: &Remembered) -> io::Result<()> {
@@ -238,6 +263,24 @@ mod tests {
         assert!(text.contains("\"claude-code\""), "{text}");
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_client_is_asked_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("approvals.json");
+        let a = Approvals::new(Some(path.clone()), APPROVAL_TIMEOUT);
+        a.remember("claude-code");
+        a.remember("codex");
+        assert_eq!(remembered(&path).keys().collect::<Vec<_>>(), ["claude-code", "codex"]);
+
+        assert!(forget(&path, "claude-code").unwrap());
+        assert!(!forget(&path, "claude-code").unwrap());
+        assert!(!a.is_remembered("claude-code"));
+        assert!(a.is_remembered("codex"));
+        let failing = async || Err(ErrorReply::new("no_session_bus", "none"));
+        let err = a.require("claude-code", "look", AgentApproval::AskOnce, failing).await.unwrap_err();
+        assert_eq!(err.code, "no_session_bus", "a forgotten client must be asked");
     }
 
     #[tokio::test]
