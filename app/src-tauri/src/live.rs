@@ -47,7 +47,8 @@ pub async fn refresh_status(app: &AppHandle) -> StatusView {
 type FileSig = (Option<u64>, Option<(u64, Option<SystemTime>)>);
 
 fn file_signatures(state: &AppState) -> FileSig {
-    let captures = Config::load(&state.config_path).ok().map(|c| gallery::fingerprint(&c));
+    let recording = crate::commands::recording_paths(state);
+    let captures = Config::load(&state.config_path).ok().map(|c| gallery::fingerprint(&c, &recording));
     let audit = state
         .audit_path
         .as_deref()

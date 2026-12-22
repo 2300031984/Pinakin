@@ -57,11 +57,13 @@ fn dirs(config: &Config) -> [&Path; 2] {
 }
 
 /// The newest captures, as many as `list_captures` returns at most.
-pub fn items(config: &Config, entries: &[Entry]) -> Result<Vec<Item>> {
+/// Files in `recording` are still being written, so they are left out.
+pub fn items(config: &Config, entries: &[Entry], recording: &[PathBuf]) -> Result<Vec<Item>> {
     let sources = sources(entries);
     let found = captures::list(&dirs(config), None, MAX_LIST_LIMIT)?;
     Ok(found
         .into_iter()
+        .filter(|info| !recording.contains(&info.path))
         .map(|info| Item {
             name: info.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             source: sources.get(&info.path).cloned(),
@@ -72,13 +74,14 @@ pub fn items(config: &Config, entries: &[Entry]) -> Result<Vec<Item>> {
 
 /// Changes whenever a capture is added, removed or rewritten, so the UI
 /// can refresh the gallery without a restart.
-pub fn fingerprint(config: &Config) -> u64 {
+/// A file in `recording` grows all the time, so it is left out until done.
+pub fn fingerprint(config: &Config, recording: &[PathBuf]) -> u64 {
     let mut seen: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
     for dir in dirs(config) {
         let Ok(entries) = fs::read_dir(dir) else { continue };
         for entry in entries.flatten() {
             let path = entry.path();
-            if captures::kind_of(&path).is_none() {
+            if captures::kind_of(&path).is_none() || recording.contains(&path) {
                 continue;
             }
             if let Ok(meta) = entry.metadata() {
@@ -178,7 +181,7 @@ mod tests {
         fs::create_dir_all(&shots).unwrap();
         fs::create_dir_all(&videos).unwrap();
         let config = config(&shots, &videos);
-        let empty = fingerprint(&config);
+        let empty = fingerprint(&config, &[]);
 
         let mine = shots.join("pinakin-2026-12-21_14-00-00.png");
         let theirs = shots.join("pinakin-2026-12-21_14-00-01.png");
@@ -192,19 +195,36 @@ mod tests {
             Outcome::Ok(json!({"path": theirs, "width": 4, "height": 3})),
         )];
 
-        let items = items(&config, &entries).unwrap();
+        let items = items(&config, &entries, &[]).unwrap();
         assert_eq!(items.len(), 2);
         let by_name = |p: &Path| items.iter().find(|i| i.info.path == p).unwrap();
         assert_eq!(by_name(&theirs).source.as_ref().unwrap().name, "claude-code");
         assert_eq!(by_name(&mine).source, None, "no audit entry, no known source");
         assert_eq!(by_name(&mine).name, "pinakin-2026-12-21_14-00-00.png");
 
-        let two = fingerprint(&config);
+        let two = fingerprint(&config, &[]);
         assert_ne!(two, empty);
-        assert_eq!(fingerprint(&config), two, "nothing changed");
+        assert_eq!(fingerprint(&config, &[]), two, "nothing changed");
         delete(&mine, &config).unwrap();
         assert!(!mine.exists());
-        assert_ne!(fingerprint(&config), two);
+        assert_ne!(fingerprint(&config, &[]), two);
+    }
+
+    #[test]
+    fn a_recording_in_progress_is_left_out_until_it_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (shots, videos) = (tmp.path().join("shots"), tmp.path().join("videos"));
+        fs::create_dir_all(&shots).unwrap();
+        fs::create_dir_all(&videos).unwrap();
+        let config = config(&shots, &videos);
+        let growing = videos.join("pinakin-2026-12-22_23-00-00.mp4");
+        fs::write(&growing, [0u8; 10]).unwrap();
+        let recording = [growing.clone()];
+        let before = fingerprint(&config, &recording);
+        fs::write(&growing, [0u8; 5000]).unwrap();
+        assert_eq!(fingerprint(&config, &recording), before, "its growth isn't a change");
+        assert!(items(&config, &[], &recording).unwrap().is_empty());
+        assert_ne!(fingerprint(&config, &[]), before, "it shows once it's done");
     }
 
     #[test]

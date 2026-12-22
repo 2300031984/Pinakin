@@ -29,6 +29,7 @@ const PATHS = {
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/>',
   spinner: '<path d="M21 12a9 9 0 1 1-6.22-8.56"/>',
+  download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/>',
 };
 

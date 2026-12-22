@@ -7,6 +7,11 @@
 //!        ! videoconvert ! <encoder> ! h264parse ! mp4mux ! filesink
 //! ```
 //!
+//! A PipeWire source is `pipewiresrc ! glupload ! glcolorconvert ! (NV12) ! gldownload`,
+//! so it can take DMA-BUF frames, which niri sends (and nothing else on Intel
+//! GPUs). A probe on `pipewiresrc` repairs two niri quirks: chunks that claim
+//! to be one byte long, and timestamps that are always 0.
+//!
 //! The crop is set when the stream's caps arrive, from its real pixel size,
 //! and is always trimmed to even dimensions, which H.264 4:2:0 needs.
 //! `videorate` turns the compositor's damage-driven frames into a constant
@@ -24,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use gstreamer as gst;
+use gstreamer_allocators as gst_allocators;
 use gstreamer::prelude::*;
 
 use crate::error::{Error, Result};
@@ -191,6 +197,55 @@ fn make_encoder(name: &'static str, fps: u32) -> Result<gst::Element> {
     Ok(enc)
 }
 
+/// Some compositors (niri among them) mark each DMA-BUF chunk as one byte
+/// long. GStreamer then cannot import the buffer, and a fallback copy reads
+/// past its end. Rewrap such memory at the buffer's real size, keeping the
+/// original buffer alive until the frame is done with.
+fn fix_dmabuf_sizes(buf: &mut gst::Buffer, allocator: &gst_allocators::DmaBufAllocator, pts: Option<gst::ClockTime>) {
+    use gst_allocators::prelude::*;
+    use std::io::{Seek, SeekFrom};
+    use std::mem::ManuallyDrop;
+    use std::os::fd::FromRawFd;
+
+    let mut fixes = Vec::new();
+    for i in 0..buf.n_memory() {
+        let mem = buf.peek_memory(i);
+        let Some(fd_mem) = mem.downcast_memory_ref::<gst_allocators::FdMemory>() else { continue };
+        let fd = fd_mem.fd();
+        // SAFETY: the file is never closed (ManuallyDrop); only its length is read.
+        let mut file = ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+        let Ok(real) = file.seek(SeekFrom::End(0)) else { continue };
+        let real = real as usize;
+        if real > mem.size() + mem.offset() {
+            fixes.push((i, fd, real));
+        }
+    }
+    if fixes.is_empty() && pts.is_none() {
+        return;
+    }
+    // A copy would let PipeWire reuse the frame while it is still read, so
+    // the copy holds on to the original.
+    let parent = (!buf.is_writable()).then(|| buf.clone());
+    let b = buf.make_mut();
+    if let Some(parent) = &parent {
+        gst::ParentBufferMeta::add(b, parent);
+    }
+    if pts.is_some() {
+        b.set_pts(pts);
+        b.set_dts(gst::ClockTime::NONE);
+    }
+    for (i, fd, real) in fixes {
+        // SAFETY: DONT_CLOSE leaves the fd to PipeWire; the parent meta keeps
+        // the original buffer, and so the fd, alive as long as this memory.
+        let mem = unsafe {
+            allocator.alloc_dmabuf_with_flags(fd, real, gst_allocators::FdMemoryFlags::DONT_CLOSE)
+        };
+        if let Ok(mem) = mem {
+            b.replace_memory(i, mem);
+        }
+    }
+}
+
 fn make_source(source: &Source) -> Result<gst::Element> {
     match source {
         Source::PipeWire { fd, node_id } => {
@@ -201,7 +256,50 @@ fn make_source(source: &Source) -> Result<gst::Element> {
             // Resend the last frame each second while the screen is still,
             // so videorate can fill the gap with the right timestamps.
             src.set_property("keepalive-time", 1000i32);
-            Ok(src)
+            if let Some(pad) = src.static_pad("src") {
+                let allocator = gst_allocators::DmaBufAllocator::new();
+                pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                    // Some compositors stamp every frame 0; use arrival time.
+                    let pts = pad.parent_element().and_then(|el| {
+                        let now = el.clock()?.time();
+                        now.checked_sub(el.base_time()?)
+                    });
+                    if let Some(gst::PadProbeData::Buffer(buf)) = &mut info.data {
+                        fix_dmabuf_sizes(buf, &allocator, pts);
+                    }
+                    gst::PadProbeReturn::Ok
+                });
+            }
+            if gst::ElementFactory::find("glupload").is_none() {
+                // Without GL, only shared-memory streams can be read.
+                return Ok(src);
+            }
+            let failed = || Error::RecordingFailed("building the source".into());
+            let caps = make("capsfilter")?;
+            caps.set_property(
+                "caps",
+                "video/x-raw(memory:DMABuf),format=DMA_DRM; video/x-raw"
+                    .parse::<gst::Caps>()
+                    .map_err(|_| failed())?,
+            );
+            let upload = make("glupload")?;
+            let glconvert = make("glcolorconvert")?;
+            // Convert to the encoders' NV12 on the GPU: half the bytes to
+            // download, and no conversion on the CPU.
+            let nv12 = make("capsfilter")?;
+            nv12.set_property(
+                "caps",
+                "video/x-raw(memory:GLMemory),format=NV12".parse::<gst::Caps>().map_err(|_| failed())?,
+            );
+            let download = make("gldownload")?;
+            let bin = gst::Bin::with_name("pw-source");
+            let chain = [&src, &caps, &upload, &glconvert, &nv12, &download];
+            bin.add_many(chain).map_err(|_| failed())?;
+            gst::Element::link_many(chain).map_err(|_| failed())?;
+            let pad = download.static_pad("src").ok_or_else(failed)?;
+            let ghost = gst::GhostPad::with_target(&pad).map_err(|_| failed())?;
+            bin.add_pad(&ghost).map_err(|_| failed())?;
+            Ok(bin.upcast())
         }
         Source::TestPattern { width, height, num_buffers } => {
             let test = make("videotestsrc")?;
@@ -315,6 +413,8 @@ impl Recorder {
         };
         if let Err(e) = recorder.pipeline.set_state(gst::State::Playing) {
             let _ = recorder.pipeline.set_state(gst::State::Null);
+            // filesink has already created the file; don't leave it empty.
+            let _ = std::fs::remove_file(&recorder.path);
             return Err(Error::RecordingFailed(format!("the pipeline did not start: {e}")));
         }
         tracing::info!(path = %recorder.path.display(), encoder, fps, "recording started");
@@ -500,6 +600,36 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
         assert!((1.5..=2.7).contains(&secs), "kept {secs} s of a 2.6 s recording");
+    }
+
+    /// niri's DMA-BUF chunks claim one byte; the probe rewraps them at the
+    /// real size, keeps the original alive, and stamps the arrival time.
+    #[test]
+    fn short_dmabuf_chunks_are_rewrapped_and_stamped() {
+        use gst_allocators::prelude::*;
+        use std::io::Write;
+        init().unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&[7u8; 4096]).unwrap();
+        let alloc = gst_allocators::DmaBufAllocator::new();
+        let mem = unsafe {
+            alloc.alloc_dmabuf_with_flags(file.as_raw_fd(), 1, gst_allocators::FdMemoryFlags::DONT_CLOSE)
+        }
+        .unwrap();
+        let mut buf = gst::Buffer::new();
+        buf.get_mut().unwrap().append_memory(mem);
+        let original = buf.clone();
+
+        fix_dmabuf_sizes(&mut buf, &alloc, Some(gst::ClockTime::from_mseconds(5)));
+        assert_eq!(buf.size(), 4096);
+        assert_eq!(buf.pts(), Some(gst::ClockTime::from_mseconds(5)));
+        assert!(buf.meta::<gst::ParentBufferMeta>().is_some(), "the original stays alive");
+        assert_eq!(original.size(), 1, "the original is untouched");
+
+        let mut whole = gst::Buffer::from_slice(vec![0u8; 16]);
+        fix_dmabuf_sizes(&mut whole, &alloc, None);
+        assert_eq!(whole.size(), 16);
+        assert!(whole.meta::<gst::ParentBufferMeta>().is_none(), "nothing to repair");
     }
 
     #[test]

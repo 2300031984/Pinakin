@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(s.agent_approval, "always");
         assert_eq!(s.audit_log_days, 7);
         assert_eq!(s.hotkeys["window"], "Super+P");
-        assert_eq!(s.hotkeys["record"], "Super+Shift+R", "unset shortcuts show their defaults");
+        assert_eq!(s.hotkeys["record"], "Super+Alt+V", "unset shortcuts show their defaults");
     }
 
     #[test]

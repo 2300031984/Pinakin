@@ -1,6 +1,7 @@
 // Home: what is happening now, the three capture actions, private mode,
 // and the newest captures.
 
+import { call } from '../api.js';
 import { icon } from '../icons.js';
 import { setPrivate, startDaemon, stopRecording, startRecording, takeScreenshot } from '../actions.js';
 import { recall, recordingElapsed, remember, state, subscribe } from '../store.js';
@@ -124,8 +125,8 @@ export function mount(root) {
 
   // ---------- Capture ----------
 
-  const shotKeys = kbd('');
-  const recKeys = kbd('');
+  const shotKeys = h('span', { style: 'display: contents' });
+  const recKeys = h('span', { style: 'display: contents' });
   const shotCaption = h('p', { class: 'caption' });
   const recCaption = h('p', { class: 'caption' });
   const shotSelectHost = h('span', { class: 'select-host', style: 'display: contents' });
@@ -179,12 +180,33 @@ export function mount(root) {
 
   root.append(h('section', { class: 'section' }, sectionHead('Capture'), actions));
 
+  // The key chip shows what the compositor really binds. On niri, which
+  // Pinakin can read, an unbound action links to the setup instead.
+  let binds = null;
+  function keysFor(host, id) {
+    const b = binds?.binds.find((x) => x.id === id);
+    if (!binds?.niri) {
+      const keys = state.settings?.hotkeys?.[id];
+      fill(host, keys ? kbd(keys) : null);
+    } else if (b?.bound) {
+      fill(host, h('kbd', { text: b.bound.replace(/^Mod\+/, 'Super+'), title: 'Bound in your niri config' }));
+    } else {
+      fill(host, h('a', { class: 'kbd-link', href: '#settings/shortcuts', text: 'Add shortcut', title: 'Set up a key for this in niri' }));
+    }
+  }
+  async function loadBinds() {
+    try {
+      binds = await call('shortcuts');
+    } catch {
+      binds = null;
+    }
+    keysFor(shotKeys, 'screenshot');
+    keysFor(recKeys, 'record');
+  }
+
   function renderSettings() {
     const s = state.settings;
-    shotKeys.textContent = s?.hotkeys?.screenshot ?? '';
-    shotKeys.hidden = !shotKeys.textContent;
-    recKeys.textContent = s?.hotkeys?.record ?? '';
-    recKeys.hidden = !recKeys.textContent;
+    loadBinds();
     shotCaption.textContent = `Saves one display, or all of them, as ${(s?.screenshot_format ?? 'png').toUpperCase()}.`;
     recCaption.textContent = `MP4 at ${s?.fps ?? 30} fps. Stops when you press it again.`;
   }

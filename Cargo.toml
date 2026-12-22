@@ -34,6 +34,7 @@ futures-util = { version = "0.3", default-features = false }
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 gstreamer-video = "0.25"
+gstreamer-allocators = { version = "0.25", features = ["v1_16"] }
 rmcp = { version = "3.16", default-features = false, features = ["server", "client", "macros", "transport-io", "transport-child-process"] }
 schemars = "1"
 base64 = "0.23"

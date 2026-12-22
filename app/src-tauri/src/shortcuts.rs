@@ -1,9 +1,11 @@
 //! Keybinds (5.5, 5.7). Wayland apps can't grab global keys, so binds live
 //! in the compositor's config. Pinakin keeps the keys in `[hotkeys]` for
 //! reference only, and shows the lines to paste. It never edits a
-//! compositor's config.
+//! compositor's config. On niri it reads the config, to show which binds are
+//! set up and which keys something else already uses.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -31,7 +33,8 @@ pub const ACTIONS: [Action; 4] = [
         label: "Start or stop recording",
         program: "pinakin",
         args: &["toggle"],
-        default_keys: "Super+Shift+R",
+        // niri's default config already uses Super+Shift+R.
+        default_keys: "Super+Alt+V",
     },
     Action {
         id: "private",
@@ -68,6 +71,10 @@ pub struct Bind {
     pub label: &'static str,
     pub keys: String,
     pub command: String,
+    /// The keys the compositor's config binds to this command, if it does.
+    pub bound: Option<String>,
+    /// What the compositor's config already does with `keys`, if anything.
+    pub conflict: Option<String>,
 }
 
 /// The keys for every action: from the config, or the defaults.
@@ -90,8 +97,205 @@ pub fn binds(hotkeys: &BTreeMap<String, String>) -> Vec<Bind> {
             label: a.label,
             keys: keys[a.id].clone(),
             command: std::iter::once(a.program).chain(a.args.iter().copied()).collect::<Vec<_>>().join(" "),
+            bound: None,
+            conflict: None,
         })
         .collect()
+}
+
+/// What a compositor config binds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Bound {
+    /// Action id to the keys, as written, for Pinakin's own binds.
+    pub ours: BTreeMap<&'static str, String>,
+    /// Normalized keys to what the bind does, for every other bind.
+    pub taken: BTreeMap<String, String>,
+}
+
+/// Fills in `bound` and `conflict` from what the config binds.
+pub fn annotate(binds: &mut [Bind], found: &Bound) {
+    for b in binds {
+        b.bound = found.ours.get(b.id).cloned();
+        b.conflict = if b.bound.is_some() { None } else { found.taken.get(&normalize(&b.keys)).cloned() };
+    }
+}
+
+/// `Mod+shift+s` and `Super+Shift+S` both become `shift+super+s`.
+pub fn normalize(keys: &str) -> String {
+    let parts: Vec<String> = keys.split('+').map(|p| p.trim().to_ascii_lowercase()).collect();
+    let Some((key, mods)) = parts.split_last() else { return String::new() };
+    let mut mods: Vec<&str> = mods
+        .iter()
+        .map(|m| match m.as_str() {
+            "mod" | "super" | "win" | "logo" => "super",
+            "control" | "ctrl" => "ctrl",
+            other => other,
+        })
+        .collect();
+    mods.sort_unstable();
+    mods.dedup();
+    mods.push(key);
+    mods.join("+")
+}
+
+/// niri's config file: `$NIRI_CONFIG`, else `~/.config/niri/config.kdl`.
+pub fn niri_config_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("NIRI_CONFIG").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("niri").join("config.kdl"))
+}
+
+/// Reads niri's config and the files it includes.
+pub fn scan_niri(path: &Path) -> Bound {
+    let mut found = Bound::default();
+    let mut queue = vec![path.to_path_buf()];
+    let mut seen = Vec::new();
+    while let Some(file) = queue.pop() {
+        if seen.contains(&file) || seen.len() > 32 {
+            continue;
+        }
+        seen.push(file.clone());
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        for inc in parse_niri(&text, &mut found) {
+            let p = PathBuf::from(&inc);
+            let p = if let Some(rest) = inc.strip_prefix("~/") {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)).unwrap_or(p)
+            } else if p.is_relative() {
+                dir.join(p)
+            } else {
+                p
+            };
+            queue.push(p);
+        }
+    }
+    found
+}
+
+/// Removes a `//` comment, leaving `//` inside strings alone.
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    let mut escaped = false;
+    let bytes = line.as_bytes();
+    for (i, &c) in bytes.iter().enumerate() {
+        match c {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b'/' if !quoted && bytes.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// The quoted strings in `text`, unescaped.
+fn quoted(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    let mut escaped = false;
+    for c in text.chars() {
+        match (&mut cur, c) {
+            (Some(s), _) if escaped => {
+                s.push(c);
+                escaped = false;
+            }
+            (Some(_), '\\') => escaped = true,
+            (Some(_), '"') => out.push(cur.take().unwrap_or_default()),
+            (Some(s), _) => s.push(c),
+            (None, '"') => cur = Some(String::new()),
+            (None, _) => {}
+        }
+    }
+    out
+}
+
+/// The net change in `{` depth on a line, outside strings.
+fn brace_delta(line: &str) -> i32 {
+    let mut d = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    for c in line.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '{' if !quoted => d += 1,
+            '}' if !quoted => d -= 1,
+            _ => {}
+        }
+    }
+    d
+}
+
+/// Which action, if any, a bind's body runs.
+fn our_action(body: &str) -> Option<&'static Action> {
+    let words = if body.contains("spawn-sh") {
+        quoted(body).first().map(|s| s.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()
+    } else if body.contains("spawn") {
+        quoted(body)
+    } else {
+        return None;
+    };
+    let (program, args) = words.split_first()?;
+    let program = Path::new(program).file_name()?.to_str()?;
+    ACTIONS.iter().find(|a| a.program == program && a.args.iter().copied().eq(args.iter().map(String::as_str)))
+}
+
+/// Adds one file's binds to `found`, and returns the files it includes.
+pub fn parse_niri(text: &str, found: &mut Bound) -> Vec<String> {
+    let mut includes = Vec::new();
+    let mut depth: i32 = 0;
+    let mut in_binds = false;
+    let mut pending: Option<(String, String)> = None;
+    for raw in text.lines() {
+        let line = strip_comment(raw);
+        let t = line.trim();
+        let start = depth;
+        if start == 0 && t.starts_with("include") {
+            includes.extend(quoted(t).into_iter().take(1));
+        }
+        if in_binds && start == 1 && pending.is_none() && !t.is_empty() && !t.starts_with('}') {
+            let key = t.split(|c: char| c.is_whitespace() || c == '{').next().unwrap_or("").to_owned();
+            pending = Some((key, String::new()));
+        }
+        if let Some((_, body)) = &mut pending {
+            body.push_str(t);
+            body.push('\n');
+        }
+        depth += brace_delta(line);
+        if start == 0 && depth > 0 && (t == "binds" || t.starts_with("binds ") || t.starts_with("binds{")) {
+            in_binds = true;
+        }
+        if depth <= 0 {
+            depth = 0;
+            in_binds = false;
+        }
+        if in_binds && depth == 1 && pending.is_some() {
+            let (key, body) = pending.take().unwrap_or_default();
+            // `/-` comments out a whole node in KDL.
+            if key.starts_with("/-") || key.is_empty() {
+                continue;
+            }
+            let inner = body.find('{').map_or("", |i| &body[i + 1..]);
+            let inner = inner.rfind('}').map_or(inner, |j| &inner[..j]).trim();
+            match our_action(inner) {
+                Some(a) => {
+                    found.ours.entry(a.id).or_insert(key);
+                }
+                None => {
+                    let what = inner.trim_end_matches(';').split_whitespace().collect::<Vec<_>>().join(" ");
+                    found.taken.entry(normalize(&key)).or_insert(what);
+                }
+            }
+        }
+    }
+    includes
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,10 +360,15 @@ pub fn detect(current_desktop: Option<&str>, niri_socket: bool, hyprland_signatu
     }
 }
 
+/// The file Pinakin's niri binds go in, beside `config.kdl`.
+pub const NIRI_FILE: &str = "pinakin.kdl";
+/// The first line of that file, so Pinakin only ever replaces its own.
+pub const NIRI_HEADER: &str = "// Pinakin's keybinds. Pinakin rewrites this file; change keys in Pinakin's Settings.";
+
 /// Where the snippet goes, in words.
 pub fn target(c: Compositor) -> &'static str {
     match c {
-        Compositor::Niri => "~/.config/niri/config.kdl",
+        Compositor::Niri => "~/.config/niri/pinakin.kdl",
         Compositor::Hyprland => "~/.config/hypr/hyprland.conf",
         Compositor::Cosmic => "COSMIC Settings",
     }
@@ -174,7 +383,7 @@ pub fn snippet(c: Compositor, binds: &[Bind]) -> String {
     let actions = binds.iter().filter_map(|b| action(b.id).map(|a| (b, a)));
     match c {
         Compositor::Niri => {
-            let mut out = String::from("binds {\n");
+            let mut out = format!("{NIRI_HEADER}\nbinds {{\n");
             for (bind, a) in actions {
                 let (mods, key) = split(&bind.keys).unwrap_or_default();
                 let mut combo: Vec<&str> = mods
@@ -234,8 +443,8 @@ mod tests {
     fn niri_binds_spawn_each_command() {
         assert_eq!(
             snippet(Compositor::Niri, &defaults()),
-            "binds {\n    Super+Shift+S { spawn \"pinakin\" \"shot\"; }\n    \
-             Super+Shift+R { spawn \"pinakin\" \"toggle\"; }\n    \
+            format!("{NIRI_HEADER}\n") + "binds {\n    Super+Shift+S { spawn \"pinakin\" \"shot\"; }\n    \
+             Super+Alt+V { spawn \"pinakin\" \"toggle\"; }\n    \
              Super+Shift+X { spawn \"pinakin\" \"private\"; }\n    \
              Super+Shift+O { spawn \"pinakin-app\" \"--toggle\"; }\n}"
         );
@@ -272,7 +481,7 @@ mod tests {
         keys.insert("record".to_owned(), "Super+".to_owned());
         keys.insert("unknown".to_owned(), "Super+U".to_owned());
         let all = with_defaults(&keys);
-        assert_eq!(all["record"], "Super+Shift+R");
+        assert_eq!(all["record"], "Super+Alt+V");
         assert!(!all.contains_key("unknown"));
     }
 
@@ -284,5 +493,68 @@ mod tests {
         assert_eq!(detect(Some("GNOME"), true, false), Some(Compositor::Niri));
         assert_eq!(detect(None, false, true), Some(Compositor::Hyprland));
         assert_eq!(detect(Some("KDE"), false, false), None);
+    }
+
+    const NIRI: &str = r#"
+input { keyboard { xkb { layout "us"; } } }
+binds {
+    // A comment with { braces }
+    Mod+Shift+R { switch-preset-column-width-back; }
+    Mod+Shift+S hotkey-overlay-title="Shot" { spawn "/usr/bin/pinakin" "shot"; }
+    Super+Alt+L allow-when-locked=true {
+        spawn "swaylock" "-f";
+    }
+    /-Mod+Shift+X { spawn "pinakin" "private"; }
+    Mod+Shift+O { spawn-sh "pinakin-app --toggle"; }
+}
+include "pinakin.kdl"
+"#;
+
+    #[test]
+    fn niri_config_shows_our_binds_and_taken_keys() {
+        let mut found = Bound::default();
+        let includes = parse_niri(NIRI, &mut found);
+        assert_eq!(includes, ["pinakin.kdl"]);
+        assert_eq!(found.ours.get("screenshot").map(String::as_str), Some("Mod+Shift+S"));
+        assert_eq!(found.ours.get("window").map(String::as_str), Some("Mod+Shift+O"));
+        assert!(!found.ours.contains_key("private"), "commented out with /-");
+        assert_eq!(found.taken.get("shift+super+r").map(String::as_str), Some("switch-preset-column-width-back"));
+        assert_eq!(found.taken.get("alt+super+l").map(String::as_str), Some("spawn \"swaylock\" \"-f\""));
+        assert!(!found.taken.contains_key("shift+super+x"));
+    }
+
+    #[test]
+    fn binds_are_marked_bound_or_clashing() {
+        let mut found = Bound::default();
+        parse_niri(NIRI, &mut found);
+        let mut keys = BTreeMap::new();
+        keys.insert("record".to_owned(), "Super+Shift+R".to_owned());
+        let mut all = binds(&keys);
+        annotate(&mut all, &found);
+        let by = |id: &str| all.iter().find(|b| b.id == id).unwrap().clone();
+        assert_eq!(by("screenshot").bound.as_deref(), Some("Mod+Shift+S"));
+        assert_eq!(by("record").conflict.as_deref(), Some("switch-preset-column-width-back"));
+        assert_eq!(by("private").bound, None);
+        assert_eq!(by("private").conflict, None);
+    }
+
+    #[test]
+    fn keys_are_compared_whatever_the_spelling() {
+        assert_eq!(normalize("Mod+Shift+S"), normalize("shift+super+s"));
+        assert_eq!(normalize("Ctrl+Alt+Delete"), normalize("Alt+Control+Delete"));
+        assert_ne!(normalize("Super+S"), normalize("Super+Shift+S"));
+    }
+
+    #[test]
+    fn included_files_are_read_too() {
+        let dir = std::env::temp_dir().join(format!("pinakin-niri-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.kdl"), "include \"pinakin.kdl\"\nbinds {\n    Mod+Q { close-window; }\n}\n").unwrap();
+        std::fs::write(dir.join("pinakin.kdl"), snippet(Compositor::Niri, &defaults())).unwrap();
+        let found = scan_niri(&dir.join("config.kdl"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.ours.len(), 4, "{found:?}");
+        assert_eq!(found.ours["record"], "Super+Alt+V");
+        assert!(found.taken.contains_key("super+q"));
     }
 }

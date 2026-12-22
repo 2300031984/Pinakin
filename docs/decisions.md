@@ -296,6 +296,7 @@ Every file action from the window checks the path first. It must resolve to a `p
 An edit changes one key with `toml_edit`, so comments and layout survive. It checks the result with the same parser the daemon uses, then writes it atomically (through a symlink if the config is one). Frame rate and audit log retention offer common values, plus the current one if it is different.
 
 ### D70. Shortcuts are shown, never installed
+*Amended by D80: on niri, Pinakin can write its own `pinakin.kdl`, but still never edits `config.kdl`.*
 Wayland apps can't grab global keys, so the Shortcuts tab only shows binds to paste for niri and Hyprland, and steps for COSMIC. It detects the compositor from `XDG_CURRENT_DESKTOP`, `NIRI_SOCKET` and `HYPRLAND_INSTANCE_SIGNATURE`. The keys can be edited there; they are saved in `[hotkeys]` as a reference only (5.5), and the text to paste follows them. The defaults are Super+Shift+S (screenshot), R (record), X (private mode) and O (show or hide the window). Pinakin never writes compositor configs.
 
 ### D71. `pinakin-app --toggle` shows or hides the window
@@ -316,6 +317,7 @@ The Privacy tab lists the agents remembered under "Ask once" and can revoke each
 The tray icon is grey when idle or the daemon is stopped, red while recording, and violet in private mode. Its menu has a status line, Take screenshot, Start/Stop recording, Private mode (a check item), Open Pinakin and Quit. Closing the window hides it while a tray host (a StatusNotifierWatcher) is running; without one, closing quits, so the app is never left unreachable. Quitting the app never stops the daemon or a recording, since the daemon runs in its own process group (section 6). On Linux the tray has no tooltip, so the status line is in the menu.
 
 ### D75. The window starts the daemon only when asked
+*Replaced by D79.*
 Opening the window doesn't start the daemon. A capture button, a tray action or "Start daemon" starts it, running `pinakin daemon` from beside the app, or else from `PATH`. The spawn code is now shared by the CLI and the app (`client::spawn_daemon`).
 
 ### D76. The theme follows the desktop
@@ -336,6 +338,41 @@ At the user's request, ahead of M7:
 - The contributing guide is `docs/CONTRIBUTING.md`, inside section 4's `docs/` folder; GitHub finds it there.
 - `.github/` holds the label definitions (`labels.yml`, synced with `sync-labels.sh`), issue templates and the pull-request template. Section 4 doesn't list it; it holds GitHub metadata only.
 
+## M6 fixes on Fedora and niri (2026-12-22)
+
+After the user installed the app on Fedora 44 with niri 26.04, they reported that buttons didn't work, the UI felt rough and the overhead was high. Everything below was checked on that machine (Intel graphics, with an NVIDIA GPU also present).
+
+### D79. The window starts the daemon when it opens
+The Home page said "The Pinakin daemon isn't running" on every launch, and the first capture waited for the daemon to start. The app now starts it in the background as it opens. Idle cost: about 14 MB and no CPU.
+
+### D80. On niri, Pinakin reads the config and can write its own binds file
+The Home cards showed shortcut keys that weren't bound to anything, and the default record key (Super+Shift+R) is already used in niri's default config. Now:
+- The app reads niri's `config.kdl`, following `include` lines. It marks each Pinakin bind as set up (and shows the keys it's really bound to), not set up, or clashing with an existing bind (and shows what that bind does).
+- Settings › Shortcuts can save the binds to `~/.config/niri/pinakin.kdl`. The user adds `include "pinakin.kdl"` to `config.kdl` once. Pinakin refuses to replace a `pinakin.kdl` it didn't write (it checks the first line), and it never edits `config.kdl`. `niri validate` accepts the generated file. On a clash, niri lets the later include win and replace the user's bind, so the app warns before saving.
+- Home shows the real bound keys. On niri, an action with no bind shows "Add shortcut", which links to the setup.
+- The default record key is now Super+Alt+V.
+- Hyprland and COSMIC still get text to paste, as before.
+
+### D81. Recording on niri goes through GL, with two repairs
+On niri with an Intel GPU, every recording failed with "the pipeline did not start". The causes, and the fixes:
+- niri offers only DMA-BUF frames (BGRx with modifiers, variable frame rate), and `videoconvert` can't take DMA-BUF. A PipeWire source is now `pipewiresrc ! glupload ! glcolorconvert ! (NV12) ! gldownload`, which also still accepts shared memory. VA-API's `vapostproc` was tried first, but it can't import XR24.
+- niri marks each DMA-BUF chunk as 1 byte long, so `glupload` can't import it and its fallback copy crashed the daemon. A probe on `pipewiresrc` rewraps each such memory at the fd's real size (from `lseek`). It holds the original buffer through a `ParentBufferMeta`, so PipeWire can't reuse the frame while it's still being read.
+- Every frame arrived with timestamp 0, so `videorate` collapsed a 5 s recording to 2 frames. The same probe stamps each frame with its arrival time in the pipeline's running time.
+- The colour conversion to NV12 runs on the GPU before the download. The daemon went from about 49% to 11–24% of one core while recording 1080p30 with `vah264enc`.
+- A recording that fails to start no longer leaves a 0-byte file behind.
+
+### D82. Dropdowns are drawn by the app
+WebKitGTK draws a native `<select>` popup in GTK's light theme, which clashed with the app. `select()` in `ui.js` is now a button plus a `listbox` styled with the app's tokens. It supports arrow keys, Home/End, type-ahead, Enter/Space and Escape, returns focus to the button, and keeps the `value` property and `onChange(value, el)` callback its callers used.
+
+### D83. No CSS animation runs for long
+The pulsing red recording dot was an infinite CSS animation. WebKit repainted the whole window at the display's refresh rate for the length of every recording, which cost the app about 36% of a core. The dot now changes on the app's existing one-second tick: 1% of a core.
+
+### D84. A recording in progress isn't in the gallery
+The growing MP4 changed the folder fingerprint every 2 s. That reloaded the gallery and rebuilt the thumbnail of a half-written video each time. The fingerprint and the capture list now leave out files the daemon is recording into. The file shows up when the recording ends.
+
+### D85. Errors in plain words
+Error codes people are likely to meet (a cancelled or refused share dialog, a missing portal or encoder, private mode, and so on) now get a sentence written for people. Other messages are shown as a capitalised sentence. While the share dialog may be open, a toast tells the user to pick a screen, since the dialog can end up behind other windows.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -344,13 +381,13 @@ At the user's request, ahead of M7:
 - **O4. The monitor layout is read per request, not cached.** The Wayland query runs for each display or region capture. That's cheap and always current. Revisit only if it shows up in profiles.
 - **O5. M3 is not yet checked on a real screen.** On niri, `pinakin toggle` reached the portal's picker dialog (CreateSession and SelectSources succeeded), but nobody was there to choose a monitor, so it timed out. The exit criterion (a 60 s recording plays at the correct speed) must be run by hand on niri, Hyprland and COSMIC. See "Manual M3 check" below.
 - **O6.** *Closed by D40.*
-- **O7. CPU use is not measured yet (section 6).** Method: record 60 s of 1080p30 with a changing screen, and run `pidstat -u -p $(cat $XDG_RUNTIME_DIR/pinakin/daemon.lock) 1 60` alongside it. Report the average `%CPU` (100% = one core) and the encoder used (logged at `info`). The target is under 15% with hardware encoding.
+- **O7. CPU use is measured on niri only (section 6).** With D81, 8 s samples of 1080p30 with `vah264enc` on Intel gave 11% of a core with a mostly still screen, and 24% while the screen changed a lot. That's above the 15% target, so the 60 s measurement below is still to do. It needs a check on Hyprland, COSMIC and NVIDIA. Method: record 60 s of 1080p30 with a changing screen, and run `pidstat -u -p $(cat $XDG_RUNTIME_DIR/pinakin/daemon.lock) 1 60` alongside it. Report the average `%CPU` (100% = one core) and the encoder used (logged at `info`). The target is under 15% with hardware encoding.
 - **O8.** *Closed by D41.*
 - **O9.** *Closed by D42.*
 - **O10. M4 is not yet checked with a live agent.** The user waived this for now (2026-12-21) to go on to M5 and M6. The automated tests cover every tool. The exit criterion still has to be run by hand: the agent captures a screenshot, sees the image, and makes a UI change that shows in the next capture. Run it with Claude Code first, then Codex, which is not installed on the build machine. See "Manual M4 check" below.
 - **O11. M5's approval prompt is not yet checked on a real notification server.** The tests use a mock. The build machine runs noctalia, which reports action buttons. See "Manual M5 check" below.
 - **O12. The window's Capture button captures the window too.** The window stays in front while the portal takes the shot. Keybinds and the tray don't have this problem. A later change could hide the window first.
-- **O13. M6 is checked on niri only.** Hyprland and COSMIC still need the "Manual M6 check" below. The recording state of the tray was checked by a unit test, not on screen, to avoid recording the build machine's screen.
+- **O13. M6 is checked on niri only.** Since D79–D85, recording, the dropdowns, shortcut detection and the Settings pages were checked again in the installed release build on Fedora 44 with niri 26.04. Hyprland and COSMIC still need the "Manual M6 check" below. The recording state of the tray was checked by a unit test, not on screen, to avoid recording the build machine's screen.
 - **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
 
 ## Manual M3 check

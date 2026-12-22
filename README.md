@@ -104,27 +104,33 @@ The tray icon is grey when idle, red while recording, and violet in private mode
 
 ### Keyboard shortcuts
 
-Bind the commands in your compositor, since Wayland does not let apps grab global keys.
+Wayland doesn't let apps grab global keys, so the binds live in your compositor's config.
+
+**niri:** open Settings › Shortcuts in the app. It reads your niri config, shows which keys are free, and saves the binds to `~/.config/niri/pinakin.kdl`. Then add this line to `~/.config/niri/config.kdl` once:
+
+```kdl
+include "pinakin.kdl"
+```
+
+niri reloads its config as soon as you save it. Or write the binds yourself:
+
+```kdl
+binds {
+    Mod+Shift+S { spawn "pinakin" "shot"; }
+    Mod+Alt+V { spawn "pinakin" "toggle"; }
+}
+```
 
 **Hyprland** (`~/.config/hypr/hyprland.conf`):
 
 ```
 bind = $mainMod SHIFT, S, exec, pinakin shot
-bind = $mainMod SHIFT, R, exec, pinakin toggle
-```
-
-**niri** (`~/.config/niri/config.kdl`):
-
-```kdl
-binds {
-    Mod+Shift+S { spawn "pinakin" "shot"; }
-    Mod+Shift+R { spawn "pinakin" "toggle"; }
-}
+bind = $mainMod ALT, V, exec, pinakin toggle
 ```
 
 **COSMIC:** add the commands in Settings → Keyboard → Keyboard Shortcuts → Custom. Menu names vary by version.
 
-Check for clashes with existing binds before you use these. Examples are in `config/`.
+On Hyprland and COSMIC, check for clashes with your existing binds first. Settings › Shortcuts in the app has the lines for every action.
 
 ### Portal backends
 

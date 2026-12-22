@@ -21,6 +21,7 @@ futures-util.workspace = true
 gstreamer.workspace = true
 gstreamer-app.workspace = true
 gstreamer-video.workspace = true
+gstreamer-allocators.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

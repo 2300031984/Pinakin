@@ -159,13 +159,130 @@ export const chipDivider = () => h('span', { class: 'divider', 'aria-hidden': 't
 
 export const kbd = (keys) => h('kbd', { text: keys, title: 'Set in your compositor; see Settings › Shortcuts' });
 
-/** A styled `<select>`. `options` are `{ value, label }`. */
+let openListbox = null;
+
+/**
+ * A dropdown drawn by the app, not the toolkit, so it matches the theme.
+ * `options` are `{ value, label }`. The button keeps a `value` property, and
+ * `onChange(value, button)` runs when the choice changes.
+ */
 export function select({ value, options, onChange, label, disabled, id, key }) {
-  const sel = h('select', { 'aria-label': label, disabled, id, dataset: key ? { key } : null });
-  for (const o of options) sel.append(h('option', { value: String(o.value), text: o.label }));
-  sel.value = String(value);
-  sel.addEventListener('change', () => onChange?.(sel.value, sel));
-  return h('span', { class: 'select' }, sel, icon('chevron'));
+  const opts = options.map((o) => ({ value: String(o.value), label: o.label }));
+  let current = String(value);
+  const text = h('span', { class: 'select-text' });
+  const btn = h('button', {
+    class: 'select-button', type: 'button', id, disabled,
+    'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': label,
+    dataset: key ? { key } : null,
+  }, text, icon('chevron'));
+  const show = () => {
+    const o = opts.find((x) => x.value === current);
+    text.textContent = o ? o.label : current;
+    btn.title = `${label}: ${text.textContent}`;
+  };
+  Object.defineProperty(btn, 'value', {
+    get: () => current,
+    set: (v) => { current = String(v); show(); },
+  });
+  show();
+
+  function choose(v) {
+    close(true);
+    if (v === current) return;
+    current = v;
+    show();
+    onChange?.(current, btn);
+  }
+
+  function close(focus) {
+    if (openListbox?.btn !== btn) return;
+    const { list, cleanup } = openListbox;
+    openListbox = null;
+    cleanup();
+    list.remove();
+    btn.setAttribute('aria-expanded', 'false');
+    if (focus) btn.focus();
+  }
+
+  function open() {
+    if (openListbox) openListbox.close(false);
+    closeMenu(false);
+    const listId = `lb-${Math.random().toString(36).slice(2)}`;
+    const list = h('div', { class: 'listbox', role: 'listbox', id: listId, 'aria-label': label, tabindex: '-1' });
+    const items = opts.map((o) => h('div', {
+      class: 'option', role: 'option', id: `${listId}-${o.value}`, 'aria-selected': String(o.value === current),
+      onClick: () => choose(o.value),
+      onPointermove: () => setActive(items.indexOf(item(o.value))),
+    }, icon('check'), h('span', { text: o.label })));
+    const item = (v) => items[opts.findIndex((o) => o.value === v)];
+    let active = Math.max(0, opts.findIndex((o) => o.value === current));
+    function setActive(i) {
+      if (i < 0) return;
+      items[active]?.classList.remove('active');
+      active = i;
+      items[active].classList.add('active');
+      items[active].scrollIntoView({ block: 'nearest' });
+      list.setAttribute('aria-activedescendant', items[active].id);
+    }
+    list.append(...items);
+    document.body.append(list);
+    const r = btn.getBoundingClientRect();
+    list.style.minWidth = `${r.width}px`;
+    const below = window.innerHeight - r.bottom - 8;
+    const height = Math.min(list.scrollHeight, 280);
+    const up = below < height && r.top > below;
+    list.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - list.offsetWidth - 8))}px`;
+    list.style.top = up ? `${Math.max(8, r.top - height - 4)}px` : `${r.bottom + 4}px`;
+    list.style.maxHeight = `${Math.max(120, up ? r.top - 12 : below)}px`;
+    btn.setAttribute('aria-expanded', 'true');
+    btn.setAttribute('aria-controls', listId);
+    setActive(active);
+    list.focus();
+
+    let typed = '';
+    let typedAt = 0;
+    const onKey = (e) => {
+      const n = items.length;
+      if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(n - 1, active + 1)); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(0, active - 1)); }
+      else if (e.key === 'Home') { e.preventDefault(); setActive(0); }
+      else if (e.key === 'End') { e.preventDefault(); setActive(n - 1); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(opts[active].value); }
+      else if (e.key.length === 1) {
+        typed = Date.now() - typedAt > 700 ? e.key : typed + e.key;
+        typedAt = Date.now();
+        const i = opts.findIndex((o) => o.label.toLowerCase().startsWith(typed.toLowerCase()));
+        setActive(i);
+      }
+    };
+    const onDown = (e) => { if (!list.contains(e.target) && !btn.contains(e.target)) close(false); };
+    const onAway = () => close(false);
+    list.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('blur', onAway);
+    window.addEventListener('resize', onAway);
+    const main = document.getElementById('main');
+    main?.addEventListener('scroll', onAway, { passive: true });
+    openListbox = {
+      btn, list, close,
+      cleanup() {
+        document.removeEventListener('pointerdown', onDown, true);
+        window.removeEventListener('blur', onAway);
+        window.removeEventListener('resize', onAway);
+        main?.removeEventListener('scroll', onAway);
+      },
+    };
+  }
+
+  btn.addEventListener('click', () => (openListbox?.btn === btn ? close(true) : open()));
+  btn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (openListbox?.btn !== btn) open();
+    }
+  });
+  return h('span', { class: 'select' }, btn);
 }
 
 /** A text field that reports on Enter or blur, if the value changed. */
@@ -274,6 +391,7 @@ export function closeMenu(restoreFocus = true) {
  */
 export function openMenu(items, { x, y, anchor, label, onClose } = {}) {
   closeMenu(false);
+  openListbox?.close(false);
   const returnTo = document.activeElement;
   const el = h('div', { class: 'menu', role: 'menu', 'aria-label': label });
   for (const item of items) {

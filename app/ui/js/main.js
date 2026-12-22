@@ -132,6 +132,12 @@ async function start() {
   subscribe('status', renderDaemon);
   subscribe('displays', renderDaemon);
   subscribe('tick', renderDaemon);
+  // The recording dot blinks with the second's tick (see .dot.rec).
+  let dim = false;
+  subscribe('tick', () => {
+    dim = !dim;
+    for (const dot of document.querySelectorAll('.dot.rec')) dot.classList.toggle('dim', dim);
+  });
 
   const [, loaded] = await Promise.allSettled([refreshStatus(), loadSettings()]);
   if (loaded.status === 'rejected') showError(loaded.reason, 'Couldn’t read the settings');
