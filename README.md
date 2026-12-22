@@ -2,7 +2,7 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestones M1 (core screenshot) and M2 (daemon and IPC) are merged to `main`. M3 (recording) is in review. See [review.md](review.md) for the full plan.
+> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review. See [review.md](review.md) for the full plan.
 
 ## Features (planned for v1)
 
@@ -55,7 +55,7 @@ install -Dm755 target/release/pinakin ~/.local/bin/pinakin
 
 ```sh
 pinakin shot        # take a screenshot
-pinakin toggle      # start or stop a recording   (M3)
+pinakin toggle      # start or stop a recording
 pinakin daemon      # run the background service
 pinakin mcp         # run the MCP server for agents (M4)
 pinakin status      # show daemon and recording state
@@ -138,23 +138,27 @@ command = "pinakin"
 args = ["mcp"]
 ```
 
-Check each client's documentation for the current syntax.
+Add `--scope user` to the Claude Code command to make the server available in every project. Check each client's documentation for the current syntax. The server starts the daemon on its first tool call.
 
 Tools:
 
 | Tool                           | Purpose                                              |
 | ------------------------------ | ---------------------------------------------------- |
-| `screenshot`                   | Capture the screen or a region, and return the image |
-| `record_start` / `record_stop` | Start and stop a recording                           |
-| `record_status`                | List active recordings                               |
-| `latest_screenshots`           | Return recent captures                               |
-| `extract_frames`               | Pull frames from a recording at given timestamps     |
-| `list_displays`                | List monitors                                        |
-| `list_captures`                | List recent captures and recordings                  |
+| `screenshot`                   | Capture the screen, a display or a region, and return the image |
+| `record_start` / `record_stop` | Start and stop a recording                                      |
+| `record_status`                | List active recordings                                          |
+| `latest_screenshots`           | Return recent screenshots as images (default 5)                 |
+| `extract_frames`               | Return frames from a recording at given timestamps              |
+| `list_displays`                | List monitors with position, size and scale                     |
+| `list_captures`                | List recent screenshots and recordings                          |
 
-Every agent capture is recorded in the audit log. Private mode blocks all capture, including agent capture.
+Images sent to the agent are scaled to at most 1920 px on the longer edge. The saved files keep full resolution. `extract_frames` reads only recordings in Pinakin's video folder. Errors come back as JSON with a code, such as `{"error": {"code": "no_display", ...}}`.
+
+From M5, every agent capture is recorded in the audit log, and private mode blocks all capture, including agent capture. Until then, an agent can capture the whole desktop. Ask it to pass a `display` or `region`.
 
 ## Privacy
+
+The consent features below (private mode, approval, scope defaults, the indicator and the audit log) arrive in M5.
 
 - Captures happen only through the desktop portal, so the compositor asks for consent.
 - **Private mode** blocks all capture from any source.
@@ -192,8 +196,8 @@ pinakin/
 
 - [x] M1: core screenshot (merged to `main`)
 - [x] M2: daemon and IPC (merged to `main`)
-- [ ] M3: recording (in review)
-- [ ] M4: MCP server
+- [x] M3: recording (merged to `main`)
+- [ ] M4: MCP server (in review)
 - [ ] M5: consent, privacy, audit
 - [ ] M6: UI
 - [ ] M7: packaging and docs

@@ -51,6 +51,12 @@ pub enum Error {
     #[error("recording failed: {0}")]
     RecordingFailed(String),
 
+    #[error("cannot read the video: {0}")]
+    Media(String),
+
+    #[error("invalid timestamp: {0}")]
+    InvalidTimestamp(String),
+
     #[error("{context}: {source}")]
     Io {
         context: String,
@@ -77,6 +83,8 @@ impl Error {
             Error::NoOutputDir => "no_output_dir",
             Error::EncoderUnavailable(_) => "encoder_unavailable",
             Error::RecordingFailed(_) => "recording_failed",
+            Error::Media(_) => "media_error",
+            Error::InvalidTimestamp(_) => "invalid_timestamp",
             Error::Io { .. } => "io",
         }
     }

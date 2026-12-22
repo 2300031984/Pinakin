@@ -6,7 +6,8 @@
 
 use std::path::PathBuf;
 
-use pinakin_core::{Capture, ImageFormat, Rect};
+use pinakin_core::captures::{CaptureInfo, CaptureKind};
+use pinakin_core::{Capture, Display, ImageFormat, Rect};
 use serde::{Deserialize, Serialize};
 
 /// Largest request the daemon reads, in bytes.
@@ -19,6 +20,39 @@ pub enum Request {
     Status,
     RecordStart(RecordArgs),
     RecordStop(StopArgs),
+    ListDisplays,
+    ListCaptures(ListArgs),
+    ExtractFrames(FramesArgs),
+}
+
+/// Default and largest `limit` for `list_captures`.
+pub const DEFAULT_LIST_LIMIT: usize = 20;
+pub const MAX_LIST_LIMIT: usize = 200;
+/// Most timestamps in one `extract_frames` request.
+pub const MAX_FRAMES: usize = 20;
+/// Default longer edge of extracted frames, in pixels.
+pub const DEFAULT_FRAME_EDGE: u32 = 1920;
+
+/// Arguments for listing saved captures.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ListArgs {
+    /// 1 to 200; default 20.
+    pub limit: Option<usize>,
+    pub kind: Option<CaptureKind>,
+}
+
+/// Arguments for extracting frames from a recording.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FramesArgs {
+    /// A recording inside the configured video folder.
+    pub path: PathBuf,
+    /// Seconds from the start, 1 to 20 of them.
+    pub timestamps: Vec<f64>,
+    /// Longest edge of each frame in pixels; default 1920.
+    #[serde(default)]
+    pub max_edge: Option<u32>,
 }
 
 /// Arguments for a screenshot. Unset fields use the config file.
@@ -73,6 +107,34 @@ pub enum Reply {
     Status(Status),
     RecordingStarted(ActiveRecording),
     RecordingSaved(SavedRecording),
+    Displays(DisplayList),
+    Captures(CaptureList),
+    Frames(FrameList),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayList {
+    pub displays: Vec<Display>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureList {
+    pub captures: Vec<CaptureInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FrameList {
+    pub frames: Vec<FrameData>,
+}
+
+/// One frame from `extract_frames`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FrameData {
+    pub timestamp_secs: f64,
+    pub width: u32,
+    pub height: u32,
+    /// The PNG file, base64-encoded.
+    pub png_base64: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -164,6 +226,33 @@ mod tests {
             serde_json::to_value(Request::RecordStop(StopArgs { id: Some("r".into()) })).unwrap(),
             json!({"cmd": "record_stop", "id": "r"})
         );
+    }
+
+    #[test]
+    fn listing_and_frames_have_a_stable_wire_format() {
+        assert_eq!(
+            serde_json::to_value(Request::ListDisplays).unwrap(),
+            json!({"cmd": "list_displays"})
+        );
+        let req: Request =
+            serde_json::from_str(r#"{"cmd":"list_captures","kind":"recording","limit":3}"#).unwrap();
+        assert_eq!(
+            req,
+            Request::ListCaptures(ListArgs { limit: Some(3), kind: Some(CaptureKind::Recording) })
+        );
+        let req: Request = serde_json::from_str(
+            r#"{"cmd":"extract_frames","path":"/v/a.mp4","timestamps":[0,1.5]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req,
+            Request::ExtractFrames(FramesArgs {
+                path: "/v/a.mp4".into(),
+                timestamps: vec![0.0, 1.5],
+                max_edge: None
+            })
+        );
+        assert!(serde_json::from_str::<Request>(r#"{"cmd":"extract_frames","path":"/a"}"#).is_err());
     }
 
     #[test]

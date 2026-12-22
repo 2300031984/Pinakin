@@ -19,6 +19,7 @@ use tokio::sync::Mutex;
 use crate::protocol::{
     ErrorReply, MAX_REQUEST_BYTES, Reply, Request, Response, ScreenshotArgs, Status,
 };
+use crate::library;
 use crate::recording::{Recordings, VideoSource};
 
 /// Source of the monitor layout. Real daemons ask Wayland; tests use a fixed list.
@@ -49,6 +50,8 @@ pub struct Options {
     /// D-Bus address for portal calls; `None` means the session bus.
     pub bus_address: Option<String>,
     pub portal_timeout: Duration,
+    /// Timeout for the ScreenCast picker step (O6).
+    pub picker_timeout: Duration,
     pub displays: Arc<dyn DisplaySource>,
     /// Where recordings get their frames.
     pub video_source: VideoSource,
@@ -83,6 +86,7 @@ impl Options {
             config_path: Config::default_path().ok_or(StartError::NoConfigDir)?,
             bus_address: None,
             portal_timeout: PORTAL_TIMEOUT,
+            picker_timeout: pinakin_core::screencast::PICKER_TIMEOUT,
             displays: Arc::new(WaylandDisplays),
             video_source: VideoSource::PipeWire,
             restore_tokens: pinakin_core::screencast::TokenStore::default_path(),
@@ -229,6 +233,9 @@ async fn handle(request: Request, state: &State) -> Response {
             state.recordings.start(args, state).await.map(Reply::RecordingStarted)
         }
         Request::RecordStop(args) => state.recordings.stop(args).await.map(Reply::RecordingSaved),
+        Request::ListDisplays => library::displays(state).await.map(Reply::Displays),
+        Request::ListCaptures(args) => library::list_captures(args, state).await.map(Reply::Captures),
+        Request::ExtractFrames(args) => library::extract_frames(args, state).await.map(Reply::Frames),
     };
     match result {
         Ok(reply) => Response::Ok(reply),

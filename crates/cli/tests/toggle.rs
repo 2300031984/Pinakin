@@ -30,6 +30,7 @@ impl Env {
             config_path: tmp.path().join("config/pinakin/config.toml"),
             bus_address: Some(bus.address.clone()),
             portal_timeout: Duration::from_secs(30),
+            picker_timeout: Duration::from_secs(30),
             displays: Arc::new(Vec::new()),
             video_source: VideoSource::TestPattern { num_buffers: None },
             restore_tokens: None,

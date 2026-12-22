@@ -63,6 +63,7 @@ impl TestDaemon {
             config_path: config_path.clone(),
             bus_address: Some(bus.address.clone()),
             portal_timeout: timeout,
+            picker_timeout: timeout * 2,
             displays: Arc::new(displays),
             video_source,
             restore_tokens: Some(tokens.clone()),
@@ -419,6 +420,7 @@ async fn socket_is_user_only_and_single_instance() {
         config_path: daemon.config_path.clone(),
         bus_address: Some(bus.address.clone()),
         portal_timeout: TIMEOUT,
+        picker_timeout: TIMEOUT,
         displays: Arc::new(two_displays()),
         video_source: VideoSource::TestPattern { num_buffers: None },
         restore_tokens: None,
@@ -447,6 +449,7 @@ async fn stale_socket_is_replaced() {
         config_path: tmp.path().join("none.toml"),
         bus_address: Some(bus.address.clone()),
         portal_timeout: TIMEOUT,
+        picker_timeout: TIMEOUT,
         displays: Arc::new(two_displays()),
         video_source: VideoSource::TestPattern { num_buffers: None },
         restore_tokens: None,
@@ -585,7 +588,11 @@ async fn restore_token_is_saved_and_reused() {
 
     assert_eq!(portal.restore_tokens_seen(), vec![None, Some("token-1".to_owned())]);
     let selects = portal.cast.selects.lock().unwrap().clone();
-    assert_eq!(selects[0], (Some(1), Some(false), Some(2)), "one monitor, persistent");
+    assert_eq!(
+        selects[0],
+        (Some(1), Some(false), Some(2), Some(2)),
+        "one monitor, persistent, cursor embedded"
+    );
     let stored: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&daemon.tokens).unwrap()).unwrap();
     assert_eq!(stored, serde_json::json!({"*": "token-2"}));
@@ -742,5 +749,27 @@ async fn cancelled_picker_leaves_nothing_behind() {
     assert_eq!(portal.closed_sessions(), 1, "the half-made session is closed");
     assert_eq!(count_files(&daemon.videos), 0);
     assert!(daemon.status().await.recordings.is_empty());
+    daemon.stop().await;
+}
+
+/// O6: the picker step gets its own, longer timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn picker_has_its_own_timeout() {
+    let bus = PrivateBus::start();
+    let portal_dir = tempfile::tempdir().unwrap();
+    let portal = MockPortal::with_cast(&bus, Cast::NeverStart, portal_dir.path()).await;
+    // Other steps get 300 ms; the picker gets 600 ms.
+    let daemon = TestDaemon::start(&bus, two_displays(), Duration::from_millis(300)).await;
+
+    let started = Instant::now();
+    let (code, _) = daemon.record(RecordArgs::default()).await.unwrap_err();
+    let waited = started.elapsed();
+
+    assert_eq!(code, "portal_timeout");
+    assert!(waited >= Duration::from_millis(550), "gave up after {waited:?}");
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    assert_eq!(portal.cast_calls(), vec!["CreateSession", "SelectSources", "Start"]);
+    assert!(daemon.status().await.recordings.is_empty());
+    assert_eq!(count_files(&daemon.videos), 0);
     daemon.stop().await;
 }

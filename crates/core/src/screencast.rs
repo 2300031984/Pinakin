@@ -25,6 +25,12 @@ pub const SESSION_INTERFACE: &str = "org.freedesktop.portal.Session";
 const SOURCE_MONITOR: u32 = 1;
 /// `persist_mode`: keep the permission until the user revokes it.
 const PERSIST_UNTIL_REVOKED: u32 = 2;
+/// `cursor_mode`: the compositor draws the cursor into the frames.
+pub const CURSOR_EMBEDDED: u32 = 2;
+
+/// How long `Start` may take. It shows the picker dialog, so it waits on a
+/// person rather than a program (O6).
+pub const PICKER_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The stream the portal shares.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,9 +70,20 @@ pub struct Started {
     pub restore_token: Option<String>,
 }
 
+/// Timeouts for [`start`].
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    /// For each portal step but `Start` (R8).
+    pub request: Duration,
+    /// For `Start`, which may show the picker.
+    pub picker: Duration,
+}
+
 /// Creates a session, asks for one monitor (restoring `restore_token`'s
-/// choice if possible), and starts it. Each portal step has `timeout`.
-pub async fn start(conn: &Connection, restore_token: Option<&str>, timeout: Duration) -> Result<Started> {
+/// choice if possible) with the cursor drawn in when the portal can, and
+/// starts it.
+pub async fn start(conn: &Connection, restore_token: Option<&str>, timeouts: Timeouts) -> Result<Started> {
+    let timeout = timeouts.request;
     let session_token = portal::new_token();
     let results = portal::request(conn, timeout, |token| {
         let session_token = session_token.clone();
@@ -89,7 +106,7 @@ pub async fn start(conn: &Connection, restore_token: Option<&str>, timeout: Dura
     let closed = closed_signal(conn, &handle).await;
     let mut session = Session { conn: conn.clone(), handle, closed };
 
-    match select_and_start(conn, &session.handle, restore_token, timeout).await {
+    match select_and_start(conn, &session.handle, restore_token, timeouts).await {
         Ok((stream, restore_token)) => Ok(Started { session, stream, restore_token }),
         Err(e) => {
             session.close().await;
@@ -103,15 +120,19 @@ async fn select_and_start(
     conn: &Connection,
     session: &OwnedObjectPath,
     restore_token: Option<&str>,
-    timeout: Duration,
+    timeouts: Timeouts,
 ) -> Result<(Stream, Option<String>)> {
-    portal::request(conn, timeout, |token| async move {
+    let cursor_mode = cursor_mode(conn).await;
+    portal::request(conn, timeouts.request, |token| async move {
         let proxy = portal::portal_proxy(conn, SCREENCAST_INTERFACE).await?;
         let mut options: HashMap<&str, Value<'_>> = HashMap::new();
         options.insert("handle_token", Value::from(token.as_str()));
         options.insert("types", Value::from(SOURCE_MONITOR));
         options.insert("multiple", Value::from(false));
         options.insert("persist_mode", Value::from(PERSIST_UNTIL_REVOKED));
+        if let Some(mode) = cursor_mode {
+            options.insert("cursor_mode", Value::from(mode));
+        }
         if let Some(restore) = restore_token {
             options.insert("restore_token", Value::from(restore));
         }
@@ -123,7 +144,7 @@ async fn select_and_start(
     })
     .await?;
 
-    let results = portal::request(conn, timeout, |token| async move {
+    let results = portal::request(conn, timeouts.picker, |token| async move {
         let proxy = portal::portal_proxy(conn, SCREENCAST_INTERFACE).await?;
         let mut options: HashMap<&str, Value<'_>> = HashMap::new();
         options.insert("handle_token", Value::from(token.as_str()));
@@ -141,6 +162,27 @@ async fn select_and_start(
         .and_then(|v| <&str>::try_from(v).ok())
         .map(str::to_owned);
     Ok((stream, restore_token))
+}
+
+/// [`CURSOR_EMBEDDED`] if the portal offers it, else `None` (its default,
+/// usually hidden). Older portals have no `AvailableCursorModes`.
+async fn cursor_mode(conn: &Connection) -> Option<u32> {
+    let proxy = portal::portal_proxy(conn, SCREENCAST_INTERFACE).await.ok()?;
+    match proxy.get_property::<u32>("AvailableCursorModes").await {
+        Ok(modes) => {
+            tracing::debug!(modes, "available cursor modes");
+            pick_cursor_mode(modes)
+        }
+        Err(e) => {
+            tracing::debug!(error = %e, "no AvailableCursorModes; leaving the cursor to the portal");
+            None
+        }
+    }
+}
+
+/// The cursor mode to ask for, given the portal's `AvailableCursorModes`.
+pub fn pick_cursor_mode(available: u32) -> Option<u32> {
+    (available & CURSOR_EMBEDDED != 0).then_some(CURSOR_EMBEDDED)
 }
 
 fn session_handle(results: &Results) -> Result<OwnedObjectPath> {
@@ -365,6 +407,14 @@ mod tests {
         );
         assert_eq!(session_handle(&r).unwrap().as_str(), "/org/x/session/2");
         assert!(session_handle(&Results::new()).is_err());
+    }
+
+    #[test]
+    fn cursor_is_embedded_only_when_offered() {
+        assert_eq!(pick_cursor_mode(1 | 2 | 4), Some(CURSOR_EMBEDDED));
+        assert_eq!(pick_cursor_mode(2), Some(CURSOR_EMBEDDED));
+        assert_eq!(pick_cursor_mode(1 | 4), None);
+        assert_eq!(pick_cursor_mode(0), None);
     }
 
     #[test]

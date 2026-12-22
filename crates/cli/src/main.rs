@@ -26,6 +26,8 @@ enum Command {
     Shot(ShotArgs),
     /// Start a recording, or stop the one that is running. Starts the daemon if needed.
     Toggle(ToggleArgs),
+    /// Run the MCP server for AI agents on stdin and stdout.
+    Mcp,
     /// Run the background service that owns all capture.
     Daemon,
     /// Show whether the daemon is running.
@@ -103,6 +105,7 @@ async fn main() -> ExitCode {
     match cli.command {
         Command::Shot(args) => shot(args, cli.verbose).await,
         Command::Toggle(args) => toggle(args, cli.verbose).await,
+        Command::Mcp => mcp(cli.verbose).await,
         Command::Daemon => daemon().await,
         Command::Status => status().await,
     }
@@ -199,6 +202,18 @@ async fn toggle(args: ToggleArgs, verbose: bool) -> ExitCode {
         Ok(Response::Ok(other)) => fail("daemon_protocol", format!("unexpected reply {other:?}")),
         Ok(Response::Error(e)) => fail(&e.code, e.message),
         Err(e) => fail(e.code(), e),
+    }
+}
+
+async fn mcp(verbose: bool) -> ExitCode {
+    let socket = match socket() {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let launch: pinakin_mcp::Launcher = std::sync::Arc::new(move || spawn_daemon(verbose));
+    match pinakin_mcp::serve_stdio(pinakin_mcp::Pinakin::new(socket, launch)).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail("mcp", e),
     }
 }
 

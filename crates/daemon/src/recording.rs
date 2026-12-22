@@ -7,7 +7,7 @@ use std::time::Instant;
 use chrono::Local;
 use pinakin_core::geometry::Crop;
 use pinakin_core::recorder::{RecordOptions, Recorder, Source};
-use pinakin_core::screencast::{self, ANY_DISPLAY, TokenStore};
+use pinakin_core::screencast::{self, ANY_DISPLAY, Timeouts, TokenStore};
 use pinakin_core::{Config, Rect, paths};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -141,7 +141,8 @@ impl Recordings {
         let tokens = opts.restore_tokens.as_ref().map(|p| TokenStore::new(p.clone()));
         let restore = tokens.as_ref().and_then(|t| t.get(&plan.key));
         let conn = connect_bus(opts.bus_address.as_deref()).await?;
-        let started = screencast::start(&conn, restore.as_deref(), opts.portal_timeout).await?;
+        let timeouts = Timeouts { request: opts.portal_timeout, picker: opts.picker_timeout };
+        let started = screencast::start(&conn, restore.as_deref(), timeouts).await?;
 
         if let Some((name, rect)) = &plan.expected
             && !started.stream.matches(rect)
