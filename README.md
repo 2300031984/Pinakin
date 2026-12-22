@@ -2,7 +2,7 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review, M5 (consent, privacy, audit) is built on top of it, and M6 (the desktop app) on top of M5. See [review.md](review.md) for the full plan.
+> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review, M5 (consent, privacy, audit) is built on top of it, and M6 (the desktop app) on top of M5.
 
 ## Features (planned for v1)
 
@@ -249,7 +249,7 @@ Contributions are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) to s
 
 ## Out of scope (v1)
 
-Audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing, cloud upload, scheduled recording, GIF export, Windows and macOS, Flatpak and Snap packaging, X11-only sessions, and a plugin system. Details in [review.md](review.md#10-out-of-scope-v1).
+Audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing, cloud upload, scheduled recording, GIF export, Windows and macOS, Flatpak and Snap packaging, X11-only sessions, and a plugin system.
 
 ## License
 
