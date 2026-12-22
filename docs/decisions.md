@@ -330,6 +330,12 @@ The theme comes from the portal's `org.freedesktop.appearance color-scheme`, and
 - `prefers-reduced-motion` turns off animations and transitions.
 - Live updates keep the focus where it was.
 
+### D78. Install script, contributing guide and labels (asked for on 2026-12-22)
+At the user's request, ahead of M7:
+- `packaging/install.sh` installs from source in one command. It installs the distro packages for Arch, Fedora, Debian/Ubuntu or openSUSE, Rust through rustup if needed, and the portal backend for the running compositor. It then builds both binaries, puts them in `~/.local/bin`, and adds a menu entry. It lives in `packaging/` because section 4 has no root-level scripts. M7's distro packages, systemd unit and autostart entry are still to come.
+- The contributing guide is `docs/CONTRIBUTING.md`, inside section 4's `docs/` folder; GitHub finds it there.
+- `.github/` holds the label definitions (`labels.yml`, synced with `sync-labels.sh`), issue templates and the pull-request template. Section 4 doesn't list it; it holds GitHub metadata only.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.

@@ -1,0 +1,56 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please don't attach screenshots or recordings that show private information.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. pinakin daemon --verbose
+        2. pinakin shot --display eDP-1
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distro and version
+      placeholder: Fedora 44
+    validations:
+      required: true
+  - type: dropdown
+    id: compositor
+    attributes:
+      label: Compositor
+      options: [niri, Hyprland, COSMIC, Other]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Pinakin version
+      description: Output of `pinakin status`, or the commit you built.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      multiple: true
+      options: [Screenshots, Recording, Agents (MCP), Desktop app or tray, Install, Other]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run `pinakin daemon --verbose` (or `pinakin-app --verbose`) and paste the lines around the problem.
+      render: text

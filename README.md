@@ -38,25 +38,38 @@ Package names differ by distro. Search your package manager if a name doesn't ma
 
 ## Installation
 
-> Packages are not published yet. Build from source for now.
+> Packages are not published yet. The install script builds Pinakin from source.
+
+One command installs everything: the system packages (it asks for your password), Rust if needed, then `pinakin`, the `pinakin-app` window and a menu entry in `~/.local`. It works on Arch, Fedora, Debian/Ubuntu and openSUSE.
 
 ```sh
-git clone https://github.com/youngoat911/pinakin.git
-cd pinakin
-cargo build --release
+git clone https://github.com/youngoat911/pinakin.git && cd pinakin && ./packaging/install.sh
 ```
 
-Copy the binary to a directory on your `PATH`:
+Once the repository is public, this does the same without cloning first:
 
 ```sh
-install -Dm755 target/release/pinakin ~/.local/bin/pinakin
+curl -fsSL https://raw.githubusercontent.com/youngoat911/pinakin/main/packaging/install.sh | bash
 ```
 
-The desktop app is built separately, since it needs the WebKitGTK packages above:
+Options:
+
+| Option | What it does |
+| --- | --- |
+| `--no-app` | Builds only the CLI, daemon and MCP server (no WebKitGTK needed) |
+| `--no-deps` | Skips the system packages |
+| `--deps-only` | Installs the packages and Rust, then stops (for contributors) |
+| `--prefix DIR` | Installs under `DIR` instead of `~/.local` |
+| `--yes` | Doesn't ask before installing packages |
+| `--uninstall` | Removes what the script installed; keeps your captures and config |
+
+It also installs the portal backend for your compositor if it can tell which one you run. It warns if `~/.local/bin` isn't on your `PATH`, or if no H.264 encoder is found.
+
+To build by hand instead:
 
 ```sh
-cargo build --release -p pinakin-app
-install -Dm755 target/release/pinakin-app ~/.local/bin/pinakin-app
+cargo build --release -p pinakin-cli -p pinakin-app
+install -Dm755 target/release/pinakin target/release/pinakin-app -t ~/.local/bin
 ```
 
 ## Usage
@@ -216,7 +229,7 @@ pinakin/
 │   └── cli/       # command-line entry point
 ├── app/           # Tauri UI: src-tauri/ (Rust) and ui/ (HTML, CSS, JS)
 ├── config/        # example compositor binds and portals config
-├── packaging/     # distro packaging (later milestone)
+├── packaging/     # install.sh (distro packages come in M7)
 └── docs/
 ```
 
@@ -229,6 +242,10 @@ pinakin/
 - [ ] M5: consent, privacy, audit (in review)
 - [ ] M6: UI (in review)
 - [ ] M7: packaging and docs
+
+## Contributing
+
+Contributions are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) to set up in one command, run the tests and open a pull request. Issues labelled `good first issue` are a good place to start.
 
 ## Out of scope (v1)
 
