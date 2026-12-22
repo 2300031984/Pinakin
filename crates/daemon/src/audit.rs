@@ -111,7 +111,7 @@ impl AuditLog {
 
     /// `$XDG_STATE_HOME/pinakin/audit.jsonl`.
     pub fn default_path() -> Option<PathBuf> {
-        dirs::state_dir().map(|d| d.join("pinakin/audit.jsonl"))
+        default_path()
     }
 
     /// Appends `entry`, first dropping entries older than `keep_days` if a
@@ -203,6 +203,11 @@ fn is_older(line: &str, cutoff: DateTime<FixedOffset>) -> bool {
         .ok()
         .and_then(|t| DateTime::parse_from_rfc3339(&t.time).ok())
         .is_some_and(|t| t < cutoff)
+}
+
+/// `$XDG_STATE_HOME/pinakin/audit.jsonl`.
+pub fn default_path() -> Option<PathBuf> {
+    dirs::state_dir().map(|d| d.join("pinakin/audit.jsonl"))
 }
 
 /// Reads entries, oldest first, skipping lines that don't parse.

@@ -1,6 +1,5 @@
 use std::path::PathBuf;
-use std::os::unix::process::CommandExt;
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use pinakin_core::{ImageFormat, Rect};
@@ -140,17 +139,7 @@ fn socket() -> Result<PathBuf, ExitCode> {
 
 /// Starts `pinakin daemon` detached from this process and its terminal.
 fn spawn_daemon(verbose: bool) -> std::io::Result<()> {
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    cmd.arg("daemon");
-    if verbose {
-        cmd.arg("--verbose");
-    }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map(drop)
+    client::spawn_daemon(&std::env::current_exe()?, verbose)
 }
 
 async fn shot(args: ShotArgs, verbose: bool) -> ExitCode {

@@ -2,7 +2,7 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review, and M5 (consent, privacy, audit) is built on top of it. See [review.md](review.md) for the full plan.
+> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review, M5 (consent, privacy, audit) is built on top of it, and M6 (the desktop app) on top of M5. See [review.md](review.md) for the full plan.
 
 ## Features (planned for v1)
 
@@ -31,24 +31,45 @@ Pinakin needs a Wayland session. X11-only sessions are not supported.
   - niri: `xdg-desktop-portal-gnome`
   - COSMIC: `xdg-desktop-portal-cosmic`
 - GStreamer with the PipeWire plugin and encoder plugins (`x264enc`, or a hardware encoder)
-- Rust stable (to build from source)
+- Rust stable (to build from source); the desktop app needs Rust 1.92 or later
+- For the desktop app: WebKitGTK 4.1, libsoup 3 and an AppIndicator library (Fedora: `webkit2gtk4.1-devel libsoup3-devel libappindicator-gtk3-devel`)
 
 Package names differ by distro. Search your package manager if a name doesn't match.
 
 ## Installation
 
-> Packages are not published yet. Build from source for now.
+> Packages are not published yet. The install script builds Pinakin from source.
+
+One command installs everything: the system packages (it asks for your password), Rust if needed, then `pinakin`, the `pinakin-app` window and a menu entry in `~/.local`. It works on Arch, Fedora, Debian/Ubuntu and openSUSE.
 
 ```sh
-git clone https://github.com/youngoat911/pinakin.git
-cd pinakin
-cargo build --release
+git clone https://github.com/youngoat911/pinakin.git && cd pinakin && ./packaging/install.sh
 ```
 
-Copy the binary to a directory on your `PATH`:
+Once the repository is public, this does the same without cloning first:
 
 ```sh
-install -Dm755 target/release/pinakin ~/.local/bin/pinakin
+curl -fsSL https://raw.githubusercontent.com/youngoat911/pinakin/main/packaging/install.sh | bash
+```
+
+Options:
+
+| Option | What it does |
+| --- | --- |
+| `--no-app` | Builds only the CLI, daemon and MCP server (no WebKitGTK needed) |
+| `--no-deps` | Skips the system packages |
+| `--deps-only` | Installs the packages and Rust, then stops (for contributors) |
+| `--prefix DIR` | Installs under `DIR` instead of `~/.local` |
+| `--yes` | Doesn't ask before installing packages |
+| `--uninstall` | Removes what the script installed; keeps your captures and config |
+
+It also installs the portal backend for your compositor if it can tell which one you run. It warns if `~/.local/bin` isn't on your `PATH`, or if no H.264 encoder is found.
+
+To build by hand instead:
+
+```sh
+cargo build --release -p pinakin-cli -p pinakin-app
+install -Dm755 target/release/pinakin target/release/pinakin-app -t ~/.local/bin
 ```
 
 ## Usage
@@ -63,6 +84,21 @@ pinakin status      # show daemon and recording state
 ```
 
 Commands marked with a milestone are not available until that milestone is merged.
+
+### Desktop app
+
+```sh
+pinakin-app            # open the window (a second run shows the open one)
+pinakin-app --toggle   # show or hide the window, for a keybind
+```
+
+The window has four pages:
+- **Home:** take a screenshot, a region or a recording, switch private mode, and see what is being captured and for whom.
+- **Gallery:** your captures with thumbnails. Filter them by kind and by source (you or an agent), and open, copy, show in the folder or delete them.
+- **Agent activity:** the audit log, live.
+- **Settings:** the config file's settings. It also connects Claude Code or Codex in one click, lists the agents you approved (so you can revoke one), and shows the keybinds to paste for your compositor.
+
+The tray icon is grey when idle, red while recording, and violet in private mode. Its menu has the quick actions and Quit. Closing the window keeps the app in the tray. Quitting the app never stops the daemon or a recording. The theme follows your system's dark or light setting.
 
 `shot` and `toggle` take `--display NAME` or `--region X,Y,W,H` (compositor coordinates). `toggle` also takes `--fps N` (1 to 120). Without `--display` or `--region`, `toggle` records the monitor you choose in the portal dialog. After the first time, Pinakin remembers your choice and skips the dialog. Recordings are saved as MP4 (H.264) in `~/Videos/Pinakin/`.
 
@@ -175,9 +211,11 @@ Limitation: on Wayland, apps cannot identify each other's windows. Pinakin canno
 ## Development
 
 ```sh
-cargo build           # build all crates
+cargo build           # build all crates except the app
 cargo test            # run unit and integration tests
 cargo clippy          # lint
+cargo run -p pinakin-app   # build and run the desktop app
+cargo test --workspace     # include the app's tests
 ```
 
 Layout:
@@ -189,9 +227,9 @@ pinakin/
 │   ├── daemon/    # state, IPC server, consent, audit log
 │   ├── mcp/       # MCP server
 │   └── cli/       # command-line entry point
-├── app/           # Tauri UI (later milestone)
+├── app/           # Tauri UI: src-tauri/ (Rust) and ui/ (HTML, CSS, JS)
 ├── config/        # example compositor binds and portals config
-├── packaging/     # distro packaging (later milestone)
+├── packaging/     # install.sh (distro packages come in M7)
 └── docs/
 ```
 
@@ -202,8 +240,12 @@ pinakin/
 - [x] M3: recording (merged to `main`)
 - [ ] M4: MCP server (in review)
 - [ ] M5: consent, privacy, audit (in review)
-- [ ] M6: UI
+- [ ] M6: UI (in review)
 - [ ] M7: packaging and docs
+
+## Contributing
+
+Contributions are welcome. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) to set up in one command, run the tests and open a pull request. Issues labelled `good first issue` are a good place to start.
 
 ## Out of scope (v1)
 
