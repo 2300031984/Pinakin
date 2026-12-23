@@ -125,7 +125,14 @@ binds {
 }
 ```
 
-**Hyprland** (`~/.config/hypr/hyprland.conf`):
+**Hyprland 0.57 and newer** read only Lua. Save the binds as `~/.config/hypr/pinakin.lua` and add `require("pinakin")` to `hyprland.lua`:
+
+```lua
+hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))
+hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("pinakin toggle"))
+```
+
+**Hyprland 0.56 and older** (`~/.config/hypr/hyprland.conf`):
 
 ```
 bind = $mainMod SHIFT, S, exec, pinakin-app --select

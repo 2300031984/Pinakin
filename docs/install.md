@@ -85,7 +85,9 @@ Settings › General › "Start in the tray when you log in" adds an autostart
 entry in `~/.config/autostart/`. It is off by default. The entry runs
 `pinakin-app --hidden`, which starts in the tray without opening the window.
 niri runs autostart entries. Hyprland doesn't by itself, so add
-`exec-once = pinakin-app --hidden` to `hyprland.conf` instead (or use uwsm).
+`pinakin-app --hidden` to its start-up commands instead (or use uwsm); see
+[compositors.md](compositors.md#hyprland) for Hyprland 0.57's Lua and for
+older versions.
 On COSMIC, check after your next login; if the app didn't start, add
 `pinakin-app --hidden` to your session's startup apps.
 

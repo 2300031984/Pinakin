@@ -33,7 +33,7 @@ esac
 say "Installing $(basename "$pkg") on $PRETTY_NAME"
 case "$family" in
   fedora) dnf -y -q install "$pkg" /usr/bin/gst-launch-1.0 /usr/bin/gst-inspect-1.0 ;;
-  suse) zypper -n -q install --allow-unsigned-rpm "$pkg" /usr/bin/gst-launch-1.0 /usr/bin/gst-inspect-1.0 ;;
+  suse) zypper -n -q install --allow-unsigned-rpm "$pkg" gstreamer-utils ;;
   arch) pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm "$pkg" ;;
   debian)
     export DEBIAN_FRONTEND=noninteractive
@@ -55,14 +55,17 @@ if ldconfig -p | grep -q 'libayatana-appindicator3\.so\.1'; then pass "tray libr
 say "Files"
 for f in /usr/share/applications/io.github.youngoat911.pinakin.desktop /usr/lib/systemd/user/pinakin.service \
   /usr/share/icons/hicolor/512x512/apps/pinakin.png /usr/share/pinakin/examples/niri.kdl \
-  /usr/share/pinakin/examples/hyprland.conf /usr/share/pinakin/examples/portals/niri-portals.conf \
+  /usr/share/pinakin/examples/hyprland.lua /usr/share/pinakin/examples/hyprland.conf \
+  /usr/share/pinakin/examples/portals/niri-portals.conf \
   /usr/share/pinakin/examples/portals/hyprland-portals.conf /usr/share/pinakin/examples/portals/cosmic-portals.conf; do
   if [ -f "$f" ]; then pass "$f"; else fail "$f is missing"; fi
 done
 # Each format puts them in one of these; the other folder may not exist.
 licenses=0
 for d in /usr/share/licenses/pinakin /usr/share/doc/pinakin; do
-    if [ -d "$d" ]; then licenses=$((licenses + $(find "$d" -maxdepth 1 -type f | wc -l))); fi
+    for f in "$d"/*; do
+        if [ -f "$f" ]; then licenses=$((licenses + 1)); fi
+    done
 done
 if [ "$licenses" -gt 0 ]; then pass "licence files"; else fail "no licence files"; fi
 

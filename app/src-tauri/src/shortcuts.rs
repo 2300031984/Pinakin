@@ -75,9 +75,17 @@ pub fn action(id: &str) -> Option<&'static Action> {
 #[serde(rename_all = "lowercase")]
 pub enum Compositor {
     Niri,
+    /// Hyprland 0.57 and newer, which read only Lua (`hyprland.lua`).
     Hyprland,
+    /// Hyprland 0.56 and older, which read `hyprland.conf`.
+    #[serde(rename = "hyprland_conf")]
+    HyprlandConf,
     Cosmic,
 }
+
+/// Every compositor a snippet is made for, in the order Settings lists them.
+pub const SNIPPETS: [Compositor; 4] =
+    [Compositor::Niri, Compositor::Hyprland, Compositor::HyprlandConf, Compositor::Cosmic];
 
 /// One bind, ready to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -391,9 +399,30 @@ pub const NIRI_HEADER: &str =
 pub fn target(c: Compositor) -> &'static str {
     match c {
         Compositor::Niri => "~/.config/niri/pinakin.kdl",
-        Compositor::Hyprland => "~/.config/hypr/hyprland.conf",
+        Compositor::Hyprland => "~/.config/hypr/pinakin.lua",
+        Compositor::HyprlandConf => "~/.config/hypr/hyprland.conf",
         Compositor::Cosmic => "COSMIC Settings",
     }
+}
+
+/// The first line of the Lua snippet.
+pub const HYPRLAND_HEADER: &str =
+    "-- Pinakin's keybinds for Hyprland 0.57 and newer. Load them with require(\"pinakin\") in hyprland.lua.";
+
+fn lua_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Hyprland's names for the modifiers.
+fn hyprland_mods(mods: &[Modifier]) -> Vec<&'static str> {
+    mods.iter()
+        .map(|m| match m {
+            Modifier::Super => "SUPER",
+            Modifier::Shift => "SHIFT",
+            Modifier::Ctrl => "CTRL",
+            Modifier::Alt => "ALT",
+        })
+        .collect()
 }
 
 fn kdl_string(s: &str) -> String {
@@ -424,19 +453,24 @@ pub fn snippet(c: Compositor, binds: &[Bind]) -> String {
             }
             out + "}"
         }
-        Compositor::Hyprland => actions
+        Compositor::Hyprland => {
+            let mut out = format!("{HYPRLAND_HEADER}\n");
+            for (bind, _) in actions {
+                let (mods, key) = split(&bind.keys).unwrap_or_default();
+                let mut combo = hyprland_mods(&mods);
+                combo.push(key);
+                out += &format!(
+                    "hl.bind({}, hl.dsp.exec_cmd({}))\n",
+                    lua_string(&combo.join(" + ")),
+                    lua_string(&bind.command)
+                );
+            }
+            out.trim_end().to_owned()
+        }
+        Compositor::HyprlandConf => actions
             .map(|(bind, _)| {
                 let (mods, key) = split(&bind.keys).unwrap_or_default();
-                let mods: Vec<&str> = mods
-                    .iter()
-                    .map(|m| match m {
-                        Modifier::Super => "SUPER",
-                        Modifier::Shift => "SHIFT",
-                        Modifier::Ctrl => "CTRL",
-                        Modifier::Alt => "ALT",
-                    })
-                    .collect();
-                format!("bind = {}, {key}, exec, {}", mods.join(" "), bind.command)
+                format!("bind = {}, {key}, exec, {}", hyprland_mods(&mods).join(" "), bind.command)
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -464,8 +498,13 @@ mod tests {
     #[test]
     fn config_examples_match_the_default_binds() {
         let niri = include_str!("../../../config/niri.kdl");
-        let hyprland = include_str!("../../../config/hyprland.conf");
-        for (compositor, example) in [(Compositor::Niri, niri), (Compositor::Hyprland, hyprland)] {
+        let hyprland = include_str!("../../../config/hyprland.lua");
+        let hyprland_conf = include_str!("../../../config/hyprland.conf");
+        for (compositor, example) in [
+            (Compositor::Niri, niri),
+            (Compositor::Hyprland, hyprland),
+            (Compositor::HyprlandConf, hyprland_conf),
+        ] {
             let text = snippet(compositor, &defaults());
             for line in text.lines().filter(|l| l.contains("pinakin")) {
                 assert!(example.lines().any(|l| l == line), "config example lacks {line:?}");
@@ -488,10 +527,25 @@ mod tests {
     }
 
     #[test]
-    fn hyprland_binds_use_its_modifier_names() {
+    fn hyprland_gets_lua() {
         let mut keys = BTreeMap::new();
         keys.insert("select".to_owned(), "ctrl+alt+Print".to_owned());
         let text = snippet(Compositor::Hyprland, &binds(&keys));
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some(HYPRLAND_HEADER));
+        assert_eq!(lines.next(), Some(r#"hl.bind("CTRL + ALT + Print", hl.dsp.exec_cmd("pinakin-app --select"))"#));
+        assert!(
+            text.ends_with(r#"hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("pinakin-app --toggle"))"#),
+            "{text}"
+        );
+        assert_eq!(lua_string(r#"a "b" \c"#), r#""a \"b\" \\c""#);
+    }
+
+    #[test]
+    fn older_hyprland_binds_use_its_modifier_names() {
+        let mut keys = BTreeMap::new();
+        keys.insert("select".to_owned(), "ctrl+alt+Print".to_owned());
+        let text = snippet(Compositor::HyprlandConf, &binds(&keys));
         assert!(text.starts_with("bind = CTRL ALT, Print, exec, pinakin-app --select\n"), "{text}");
         assert!(text.ends_with("bind = SUPER SHIFT, O, exec, pinakin-app --toggle"), "{text}");
     }
