@@ -24,7 +24,7 @@ The default keys are the same everywhere:
 | --- | --- | --- |
 | Screenshot of an area (drag to select) | Super+Shift+S | `pinakin-app --select` |
 | Screenshot of the whole screen | Super+Shift+A | `pinakin shot` |
-| Record an area (drag to select) | Super+Alt+R | `pinakin-app --select-record` |
+| Record an area (drag to select) | Super+Alt+A | `pinakin-app --select-record` |
 | Start or stop recording | Super+Alt+V | `pinakin toggle` |
 | Switch private mode | Super+Shift+X | `pinakin private` |
 | Show or hide the Pinakin window | Super+Shift+O | `pinakin-app --toggle` |
@@ -61,7 +61,9 @@ Hyprland 0.56 and older read `~/.config/hypr/hyprland.conf`: copy the
 lines from [`config/hyprland.conf`](../config/hyprland.conf) there instead,
 or copy the file next to it and add `source = ~/.config/hypr/pinakin.conf`.
 Settings › Shortcuts has both. Check for clashes first: `hyprctl binds`
-lists the keys in use.
+lists the keys in use. Hyprland's default config binds Super+Shift+S to
+move a window to the special workspace; remove that bind, or give Pinakin's
+area screenshot other keys.
 
 Hyprland doesn't run XDG autostart entries by itself. To start the app in
 the tray at login, and to let clients start the daemon through systemd (the

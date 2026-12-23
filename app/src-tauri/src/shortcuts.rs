@@ -41,7 +41,8 @@ pub const ACTIONS: [Action; 6] = [
         label: "Record an area",
         program: "pinakin-app",
         args: &["--select-record"],
-        default_keys: "Super+Alt+R",
+        // Not Super+Alt+R: people bind that to other recorders.
+        default_keys: "Super+Alt+A",
     },
     Action {
         id: "record",
@@ -113,7 +114,7 @@ pub fn with_defaults(hotkeys: &BTreeMap<String, String>) -> BTreeMap<String, Str
 
 pub fn binds(hotkeys: &BTreeMap<String, String>) -> Vec<Bind> {
     let keys = with_defaults(hotkeys);
-    ACTIONS
+    let mut binds = ACTIONS
         .iter()
         .map(|a| Bind {
             id: a.id,
@@ -123,7 +124,26 @@ pub fn binds(hotkeys: &BTreeMap<String, String>) -> Vec<Bind> {
             bound: None,
             conflict: None,
         })
-        .collect()
+        .collect::<Vec<_>>();
+    mark_duplicates(&mut binds);
+    binds
+}
+
+/// Two actions on one key: the later one is marked, and left out of the
+/// snippets, since niri refuses a config that binds a key twice.
+fn mark_duplicates(binds: &mut [Bind]) {
+    for i in 1..binds.len() {
+        let key = normalize(&binds[i].keys);
+        if let Some(first) = binds[..i].iter().find(|b| normalize(&b.keys) == key) {
+            binds[i].conflict = Some(format!("Pinakin's “{}” uses the same keys", first.label));
+        }
+    }
+}
+
+/// Whether the bind is left out because an earlier one has its keys.
+fn is_duplicate(binds: &[Bind], i: usize) -> bool {
+    let key = normalize(&binds[i].keys);
+    binds[..i].iter().any(|b| normalize(&b.keys) == key)
 }
 
 /// What a compositor config binds.
@@ -135,11 +155,27 @@ pub struct Bound {
     pub taken: BTreeMap<String, String>,
 }
 
-/// Fills in `bound` and `conflict` from what the config binds.
+/// Fills in `bound` and `conflict` from what the config binds. A key that
+/// an older `pinakin.kdl` gives to another of Pinakin's actions (as before
+/// D98 moved the whole-screen shot off Super+Shift+S) says so.
 pub fn annotate(binds: &mut [Bind], found: &Bound) {
-    for b in binds {
+    let older: BTreeMap<String, &'static str> =
+        found.ours.iter().filter_map(|(id, keys)| action(id).map(|a| (normalize(keys), a.label))).collect();
+    for i in 0..binds.len() {
+        let duplicate = is_duplicate(binds, i);
+        let b = &mut binds[i];
         b.bound = found.ours.get(b.id).cloned();
-        b.conflict = if b.bound.is_some() { None } else { found.taken.get(&normalize(&b.keys)).cloned() };
+        if b.bound.is_some() || duplicate {
+            if !duplicate {
+                b.conflict = None;
+            }
+            continue;
+        }
+        let key = normalize(&b.keys);
+        b.conflict = match older.get(&key) {
+            Some(label) => Some(format!("Pinakin's older bind for “{label}”; save the file again")),
+            None => found.taken.get(&key).cloned(),
+        };
     }
 }
 
@@ -431,7 +467,11 @@ fn kdl_string(s: &str) -> String {
 
 /// The lines to paste, or for COSMIC the steps to follow.
 pub fn snippet(c: Compositor, binds: &[Bind]) -> String {
-    let actions = binds.iter().filter_map(|b| action(b.id).map(|a| (b, a)));
+    let actions = binds
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !is_duplicate(binds, *i))
+        .filter_map(|(_, b)| action(b.id).map(|a| (b, a)));
     match c {
         Compositor::Niri => {
             let mut out = format!("{NIRI_HEADER}\nbinds {{\n");
@@ -519,7 +559,7 @@ mod tests {
             format!("{NIRI_HEADER}\n")
                 + "binds {\n    Super+Shift+S { spawn \"pinakin-app\" \"--select\"; }\n    \
              Super+Shift+A { spawn \"pinakin\" \"shot\"; }\n    \
-             Super+Alt+R { spawn \"pinakin-app\" \"--select-record\"; }\n    \
+             Super+Alt+A { spawn \"pinakin-app\" \"--select-record\"; }\n    \
              Super+Alt+V { spawn \"pinakin\" \"toggle\"; }\n    \
              Super+Shift+X { spawn \"pinakin\" \"private\"; }\n    \
              Super+Shift+O { spawn \"pinakin-app\" \"--toggle\"; }\n}"
@@ -533,7 +573,10 @@ mod tests {
         let text = snippet(Compositor::Hyprland, &binds(&keys));
         let mut lines = text.lines();
         assert_eq!(lines.next(), Some(HYPRLAND_HEADER));
-        assert_eq!(lines.next(), Some(r#"hl.bind("CTRL + ALT + Print", hl.dsp.exec_cmd("pinakin-app --select"))"#));
+        assert_eq!(
+            lines.next(),
+            Some(r#"hl.bind("CTRL + ALT + Print", hl.dsp.exec_cmd("pinakin-app --select"))"#)
+        );
         assert!(
             text.ends_with(r#"hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("pinakin-app --toggle"))"#),
             "{text}"
@@ -548,6 +591,60 @@ mod tests {
         let text = snippet(Compositor::HyprlandConf, &binds(&keys));
         assert!(text.starts_with("bind = CTRL ALT, Print, exec, pinakin-app --select\n"), "{text}");
         assert!(text.ends_with("bind = SUPER SHIFT, O, exec, pinakin-app --toggle"), "{text}");
+    }
+
+    #[test]
+    fn two_actions_on_one_key_never_reach_a_snippet() {
+        // A config from before D98 kept the whole-screen shot on Super+Shift+S.
+        let mut keys = BTreeMap::new();
+        keys.insert("screenshot".to_owned(), "Super+Shift+S".to_owned());
+        let all = binds(&keys);
+        let shot = all.iter().find(|b| b.id == "screenshot").unwrap();
+        assert_eq!(shot.conflict.as_deref(), Some("Pinakin's “Screenshot of an area” uses the same keys"));
+        for c in SNIPPETS {
+            let text = snippet(c, &all);
+            assert!(!text.contains("pinakin shot"), "{c:?} keeps only the first bind on a key: {text}");
+        }
+    }
+
+    #[test]
+    fn an_older_pinakin_kdl_asks_to_be_saved_again() {
+        // pinakin.kdl as Pinakin wrote it before D98.
+        let mut found = Bound::default();
+        parse_niri(
+            &format!("{NIRI_HEADER}\nbinds {{\n    Super+Shift+S {{ spawn \"pinakin\" \"shot\"; }}\n}}\n"),
+            &mut found,
+        );
+        let mut all = defaults();
+        annotate(&mut all, &found);
+        let by = |id: &str| all.iter().find(|b| b.id == id).unwrap().clone();
+        assert_eq!(by("screenshot").bound.as_deref(), Some("Super+Shift+S"));
+        assert_eq!(
+            by("select").conflict.as_deref(),
+            Some("Pinakin's older bind for “Screenshot of the whole screen”; save the file again")
+        );
+        // Saving writes the new keys, with no key twice.
+        let text = snippet(Compositor::Niri, &all);
+        assert!(text.contains("Super+Shift+S { spawn \"pinakin-app\" \"--select\"; }"), "{text}");
+        assert!(text.contains("Super+Shift+A { spawn \"pinakin\" \"shot\"; }"), "{text}");
+    }
+
+    /// niri's default config, as niri packages install it. It's GPL-3.0, so
+    /// it isn't copied here; the test skips when niri isn't installed.
+    const NIRI_DEFAULTS: &str = "/usr/share/doc/niri/default-config.kdl";
+
+    #[test]
+    fn the_defaults_are_free_in_niris_default_config() {
+        let Ok(text) = std::fs::read_to_string(NIRI_DEFAULTS) else {
+            eprintln!("skipped: {NIRI_DEFAULTS} isn't installed");
+            return;
+        };
+        let mut found = Bound::default();
+        parse_niri(&text, &mut found);
+        assert!(found.taken.len() > 50, "the file was read: {}", found.taken.len());
+        for b in defaults() {
+            assert_eq!(found.taken.get(&normalize(&b.keys)), None, "{} clashes with niri's defaults", b.keys);
+        }
     }
 
     #[test]

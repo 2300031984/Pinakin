@@ -12,7 +12,7 @@
 binds {
     Super+Shift+S { spawn "pinakin-app" "--select"; }
     Super+Shift+A { spawn "pinakin" "shot"; }
-    Super+Alt+R { spawn "pinakin-app" "--select-record"; }
+    Super+Alt+A { spawn "pinakin-app" "--select-record"; }
     Super+Alt+V { spawn "pinakin" "toggle"; }
     Super+Shift+X { spawn "pinakin" "private"; }
     Super+Shift+O { spawn "pinakin-app" "--toggle"; }

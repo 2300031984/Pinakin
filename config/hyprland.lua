@@ -7,12 +7,14 @@
 --
 -- For Hyprland 0.56 and older, which read hyprland.conf, use hyprland.conf
 -- from this folder instead. Check that the keys aren't bound already
--- (hyprctl binds lists them). Settings › Shortcuts in the app shows the
+-- (hyprctl binds lists them). Hyprland's own default config binds
+-- SUPER + SHIFT + S to move a window to the special workspace: remove that
+-- line, or give Pinakin's area screenshot other keys. Settings › Shortcuts in the app shows the
 -- same lines with your keys.
 
 hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin-app --select"))
 hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd("pinakin shot"))
-hl.bind("SUPER + ALT + R", hl.dsp.exec_cmd("pinakin-app --select-record"))
+hl.bind("SUPER + ALT + A", hl.dsp.exec_cmd("pinakin-app --select-record"))
 hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("pinakin toggle"))
 hl.bind("SUPER + SHIFT + X", hl.dsp.exec_cmd("pinakin private"))
 hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("pinakin-app --toggle"))

@@ -216,7 +216,7 @@ audit_log_days = 30
     fn all_fields_are_read() {
         let c = parse(
             r#"
-hotkeys = { screenshot = "Super+Shift+S", record = "Super+Shift+R" }
+hotkeys = { select = "Super+Shift+S", record = "Super+Shift+R" }
 [output]
 screenshot_dir = "/srv/shots"
 screenshot_format = "jpg"
@@ -237,7 +237,7 @@ audit_log_days = 7
         assert_eq!(c.privacy.agent_approval, AgentApproval::Always);
         assert_eq!(c.privacy.audit_log_days, 7);
         assert!(c.privacy.agent_full_display);
-        assert_eq!(c.hotkeys["screenshot"], "Super+Shift+S");
+        assert_eq!(c.hotkeys["select"], "Super+Shift+S");
     }
 
     #[test]

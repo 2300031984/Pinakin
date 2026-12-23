@@ -128,7 +128,8 @@ binds {
 **Hyprland 0.57 and newer** read only Lua. Save the binds as `~/.config/hypr/pinakin.lua` and add `require("pinakin")` to `hyprland.lua`:
 
 ```lua
-hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))
+hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin-app --select"))
+hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd("pinakin shot"))
 hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("pinakin toggle"))
 ```
 
@@ -142,7 +143,7 @@ bind = $mainMod ALT, V, exec, pinakin toggle
 
 **COSMIC:** add the commands in Settings → Keyboard → Keyboard Shortcuts → Custom. Menu names vary by version.
 
-On Hyprland and COSMIC, check for clashes with your existing binds first. Settings › Shortcuts in the app has the lines for every action.
+On Hyprland and COSMIC, check for clashes with your existing binds first. Hyprland's default config uses Super+Shift+S to move a window to the special workspace: remove that bind, or give Pinakin's area screenshot other keys. Settings › Shortcuts in the app has the lines for every action.
 
 ### Portal backends
 
