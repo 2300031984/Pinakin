@@ -5,8 +5,9 @@
 
 import { call, errorText, fileSrc } from './api.js';
 
-const MIN_RECORDING = 32; // select::MIN_RECORDING
-const CLICK = 4; // a drag shorter than this, in CSS pixels, is a click
+const MIN_RECORDING = 32; // pinakin_app::select::MIN_RECORDING
+const MIN_SHOT = 4; // pinakin_daemon::select::MIN_SELECTION
+const CLICK = 4; // a drag shorter than this both ways, in CSS pixels, is a click
 
 const frozen = document.getElementById('frozen');
 const box = document.getElementById('box');
@@ -65,10 +66,14 @@ function drawn(r) {
   return { x: r.x * u, y: r.y * u, width: r.width * u, height: r.height * u };
 }
 
+/** The smallest side the selection's mode accepts, in logical pixels. */
+function minimum() {
+  return view?.mode === 'record' ? MIN_RECORDING : MIN_SHOT;
+}
+
 function tooSmall(r) {
-  if (view?.mode !== 'record') return false;
   const u = unit();
-  return Math.ceil(r.width * u) < MIN_RECORDING || Math.ceil(r.height * u) < MIN_RECORDING;
+  return r.width * u < minimum() || r.height * u < minimum();
 }
 
 function paint() {
@@ -152,9 +157,12 @@ document.addEventListener('pointerup', (e) => {
     return;
   }
   if (tooSmall(r)) {
+    // Nothing is saved; the daemon would refuse it too.
     drag = null;
     paint();
-    say(`A recording needs an area of at least ${MIN_RECORDING} × ${MIN_RECORDING} pixels. Drag again.`, true);
+    say(view?.mode === 'record'
+      ? `A recording needs an area of at least ${MIN_RECORDING} × ${MIN_RECORDING} pixels. Drag again.`
+      : 'That area is too small to save. Drag a larger one, or press Enter for the whole screen.', true);
     return;
   }
   finish(r);

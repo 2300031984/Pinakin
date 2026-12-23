@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use pinakin_core::captures::{CaptureInfo, CaptureKind};
-use pinakin_core::{Capture, Display, ImageFormat, Rect};
+use pinakin_core::{Area, Capture, Display, ImageFormat, Rect};
 use serde::{Deserialize, Serialize};
 
 /// Largest request the daemon reads, in bytes.
@@ -27,6 +27,12 @@ pub enum Request {
     ListCaptures(ListArgs),
     ExtractFrames(FramesArgs),
     SetPrivateMode(PrivateArgs),
+    /// Drag-to-select (D98): the whole desktop, frozen for the overlay.
+    SelectFreeze,
+    /// Saves an area of the frozen frame as a screenshot, and drops the frame.
+    SelectSave(SelectSaveArgs),
+    /// Drops the frozen frame without saving anything.
+    SelectDiscard(SelectDiscardArgs),
 }
 
 impl Request {
@@ -41,6 +47,9 @@ impl Request {
             Request::ListCaptures(_) => "list_captures",
             Request::ExtractFrames(_) => "extract_frames",
             Request::SetPrivateMode(_) => "set_private_mode",
+            Request::SelectFreeze => "select_freeze",
+            Request::SelectSave(_) => "select_save",
+            Request::SelectDiscard(_) => "select_discard",
         }
     }
 
@@ -153,6 +162,42 @@ pub struct ScreenshotArgs {
     pub dir: Option<PathBuf>,
 }
 
+/// Arguments for saving a selection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectSaveArgs {
+    /// The frozen frame, from `select_freeze`.
+    pub id: String,
+    /// The display the area was drawn on, by connector name.
+    pub display: String,
+    /// The area, in logical pixels from that display's top-left corner.
+    pub area: Area,
+}
+
+/// Arguments for dropping a selection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectDiscardArgs {
+    pub id: String,
+}
+
+/// A frozen frame for the selection overlay. The file is the daemon's: it
+/// is removed on save, on discard, when private mode comes on, after
+/// [`FROZEN_TTL_SECS`], and when the daemon starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Frozen {
+    pub id: String,
+    /// A PNG of the whole desktop, readable only by the user.
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    /// The layout when the frame was taken.
+    pub displays: Vec<Display>,
+}
+
+/// How long a frozen frame lives if nobody saves or discards it.
+pub const FROZEN_TTL_SECS: u64 = 300;
+
 /// Arguments for starting a recording. Unset fields use the config file.
 /// With neither `display` nor `region`, the user picks the monitor in the
 /// portal dialog.
@@ -196,6 +241,9 @@ pub enum Reply {
     Captures(CaptureList),
     Frames(FrameList),
     PrivateMode(PrivateState),
+    Frozen(Frozen),
+    /// `removed` is false if the frame was already gone.
+    Discarded { removed: bool },
 }
 
 /// Private mode after a `set_private_mode`.

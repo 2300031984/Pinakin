@@ -79,6 +79,7 @@ impl Env {
             audit_log: Some(audit.clone()),
             approvals: Some(approvals.clone()),
             approval_timeout,
+            frozen_ttl: std::time::Duration::from_secs(300),
         };
         let Started::Ready(daemon) = server::bind(opts).unwrap() else { panic!("fresh dir") };
         let socket = daemon.socket_path().to_owned();

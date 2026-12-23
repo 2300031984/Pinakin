@@ -169,9 +169,122 @@ pub fn to_pixels(crop: &Crop, img_w: u32, img_h: u32) -> Result<PixelRect> {
     })
 }
 
+/// An area the user drew on one display, in logical pixels from that
+/// display's top-left corner. Fractional: at scale 1.25 or 1.5 a pointer
+/// lands between logical pixels, on a physical one.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    /// The area, clamped to a `width` by `height` display. `None` if it is
+    /// not finite or has no size left.
+    pub fn clamped(&self, width: u32, height: u32) -> Option<Area> {
+        let all = [self.x, self.y, self.width, self.height];
+        if all.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        let (w, h) = (f64::from(width), f64::from(height));
+        let x0 = self.x.clamp(0.0, w);
+        let y0 = self.y.clamp(0.0, h);
+        let x1 = (self.x + self.width).clamp(0.0, w);
+        let y1 = (self.y + self.height).clamp(0.0, h);
+        (x1 > x0 && y1 > y0).then_some(Area { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+    }
+}
+
+impl fmt::Display for Area {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:.2},{:.2} {:.2}x{:.2}", self.x, self.y, self.width, self.height)
+    }
+}
+
+/// Maps `area` on the display at `display` (logical) to pixels of an image
+/// of the whole desktop `bounds` that is `img_w` by `img_h` pixels. Each
+/// edge goes to the nearest pixel boundary, so at scale 1.25 or 1.5 the crop
+/// is the pixels the user saw inside the rectangle, and never reaches past
+/// the display.
+pub fn area_to_pixels(display: &Rect, bounds: &Rect, area: &Area, img_w: u32, img_h: u32) -> Result<PixelRect> {
+    let shown = to_pixels(&Crop { target: *display, bounds: *bounds }, img_w, img_h)?;
+    let area = area
+        .clamped(display.width, display.height)
+        .ok_or_else(|| Error::InvalidRegion(format!("the area {area} has no part on the display")))?;
+    let fx = f64::from(img_w) / f64::from(bounds.width);
+    let fy = f64::from(img_h) / f64::from(bounds.height);
+    let (ox, oy) = (f64::from(display.x - bounds.x), f64::from(display.y - bounds.y));
+    let edge = |logical: f64, f: f64, lo: u32, len: u32| ((logical * f).round().max(0.0) as u32).clamp(lo, lo + len);
+    let x0 = edge(ox + area.x, fx, shown.x, shown.width);
+    let y0 = edge(oy + area.y, fy, shown.y, shown.height);
+    let x1 = edge(ox + area.x + area.width, fx, shown.x, shown.width);
+    let y1 = edge(oy + area.y + area.height, fy, shown.y, shown.height);
+    if x1 <= x0 || y1 <= y0 {
+        return Err(Error::InvalidRegion(format!("the area {area} is smaller than one pixel")));
+    }
+    Ok(PixelRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
+        Area { x, y, width, height }
+    }
+
+    fn px(x: u32, y: u32, width: u32, height: u32) -> PixelRect {
+        PixelRect { x, y, width, height }
+    }
+
+    #[test]
+    fn areas_are_exact_at_scale_1_25() {
+        // A 1920x1080 monitor at 1.25 is 1536x864 logical.
+        let d = rect(0, 0, 1536, 864);
+        // A pointer at physical pixel 126 reports logical 100.8.
+        let a = area(100.8, 50.4, 200.0, 100.0);
+        assert_eq!(area_to_pixels(&d, &d, &a, 1920, 1080).unwrap(), px(126, 63, 250, 125));
+        // One physical pixel is 0.8 logical.
+        let one = area(0.8, 0.8, 0.8, 0.8);
+        assert_eq!(area_to_pixels(&d, &d, &one, 1920, 1080).unwrap(), px(1, 1, 1, 1));
+    }
+
+    #[test]
+    fn areas_are_exact_at_scale_1_5() {
+        // 1920x1080 at 1.5 is 1280x720 logical; physical pixel 31 is 20.666… logical.
+        let d = rect(0, 0, 1280, 720);
+        let a = area(31.0 / 1.5, 2.0 / 1.5, 300.0 / 1.5, 151.0 / 1.5);
+        assert_eq!(area_to_pixels(&d, &d, &a, 1920, 1080).unwrap(), px(31, 2, 300, 151));
+        let whole = area(0.0, 0.0, 1280.0, 720.0);
+        assert_eq!(area_to_pixels(&d, &d, &whole, 1920, 1080).unwrap(), px(0, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn areas_on_a_second_display_are_offset_and_kept_inside_it() {
+        // Two 100x100 monitors at scale 2, side by side: a 400x200 image.
+        let bounds = rect(0, 0, 200, 100);
+        let b = rect(100, 0, 100, 100);
+        let a = area(10.5, 20.25, 30.0, 40.0);
+        assert_eq!(area_to_pixels(&b, &bounds, &a, 400, 200).unwrap(), px(221, 41, 60, 80));
+        // Dragging past the edge stops at the display's edge, not the next one.
+        let past = area(-20.0, 90.0, 500.0, 50.0);
+        assert_eq!(area_to_pixels(&b, &bounds, &past, 400, 200).unwrap(), px(200, 180, 200, 20));
+    }
+
+    #[test]
+    fn empty_or_broken_areas_are_refused() {
+        let d = rect(0, 0, 100, 100);
+        for a in [area(0.0, 0.0, 0.0, 10.0), area(150.0, 0.0, 10.0, 10.0), area(f64::NAN, 0.0, 1.0, 1.0)] {
+            let err = area_to_pixels(&d, &d, &a, 100, 100).unwrap_err();
+            assert_eq!(err.code(), "invalid_region", "{a:?}");
+        }
+        // Under half a pixel rounds to nothing.
+        let err = area_to_pixels(&d, &d, &area(10.1, 10.1, 0.2, 5.0), 100, 100).unwrap_err();
+        assert_eq!(err.code(), "invalid_region");
+    }
 
     fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
         Rect { x, y, width, height }

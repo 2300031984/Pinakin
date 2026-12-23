@@ -8,17 +8,17 @@ use chrono::DateTime;
 use pinakin_app::activity::{self, Row};
 use pinakin_app::agents::{self, Agents};
 use pinakin_app::gallery::{self, Item};
-use pinakin_app::select::{self, Drawn, Mode};
+use pinakin_app::select::{self, Mode};
 use pinakin_app::settings::{self, Settings};
 use pinakin_app::shortcuts::{self, Bind, Compositor};
 use pinakin_app::status::StatusView;
 use pinakin_app::{Result, UiError, autostart, hiding, thumbs};
 use pinakin_core::captures::CaptureKind;
-use pinakin_core::{Capture, Config, Display, Rect};
+use pinakin_core::{Area, Capture, Config, Display, Rect};
 use pinakin_daemon::audit;
 use pinakin_daemon::protocol::{
-    ActiveRecording, PrivateArgs, PrivateState, RecordArgs, Reply, Request, SavedRecording, ScreenshotArgs,
-    StopArgs,
+    ActiveRecording, Frozen, PrivateArgs, PrivateState, RecordArgs, Reply, Request, SavedRecording, ScreenshotArgs,
+    SelectDiscardArgs, SelectSaveArgs, StopArgs,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -402,12 +402,11 @@ pub fn set_autostart(state: AppS<'_>, on: bool) -> Result<bool> {
 
 // ---------- Drag-to-select (D98) ----------
 
-/// A selection in progress: the frozen screenshot and what it shows.
+/// A selection in progress. The frozen frame is the daemon's: the app only
+/// shows it, and asks the daemon to save or drop it.
 pub struct Selecting {
     mode: Mode,
-    frozen: PathBuf,
-    size: (u32, u32),
-    displays: Vec<Display>,
+    frozen: Frozen,
     /// Show the main window again when done.
     restore: bool,
 }
@@ -416,7 +415,7 @@ pub struct Selecting {
 #[derive(Debug, Serialize)]
 pub struct SelectView {
     mode: Mode,
-    /// The frozen screenshot of the whole desktop.
+    /// The frozen frame of the whole desktop.
     path: PathBuf,
     image_width: u32,
     image_height: u32,
@@ -427,15 +426,19 @@ pub struct SelectView {
 
 const OVERLAY: &str = "select";
 
-/// Opens the overlay: hides the main window, takes the frozen screenshot,
-/// then shows it full screen on the focused monitor. A second call while
-/// one is open brings that one forward.
+/// Opens the overlay: hides the main window, has the daemon freeze the
+/// screen, then shows the frozen frame full screen on the focused monitor.
+/// A second call while one is open brings that one forward.
 pub async fn select_open(app: &AppHandle, mode: Mode) -> Result<()> {
     if let Some(w) = app.get_webview_window(OVERLAY) {
         let _ = w.set_focus();
         return Ok(());
     }
     let state = app.state::<AppState>();
+    // The daemon refuses too; this saves hiding the window for nothing.
+    if lock(&state.status).private_mode {
+        return Err(UiError::new("private_mode", "private mode is on, so Pinakin captures nothing"));
+    }
     let main = desktop::main_window(app);
     let shown = main.as_ref().is_some_and(hiding::Window::is_shown);
     if let Some(w) = main.as_ref().filter(|_| shown) {
@@ -451,46 +454,11 @@ pub async fn select_open(app: &AppHandle, mode: Mode) -> Result<()> {
 }
 
 async fn freeze(app: &AppHandle, mode: Mode, restore: bool) -> Result<()> {
-    let dir = pinakin_daemon::runtime_dir()
-        .map(|d| d.join("select"))
-        .ok_or_else(|| UiError::new("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))?;
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|e| UiError::io(format!("creating {}", dir.display()), e))?;
-    }
-    let args = ScreenshotArgs {
-        dir: Some(dir),
-        format: Some(pinakin_core::ImageFormat::Png),
-        ..ScreenshotArgs::default()
-    };
-    let Reply::Screenshot(frozen) = daemon(app, Request::Screenshot(args)).await? else {
-        return Err(unexpected());
-    };
-    let displays = match daemon(app, Request::ListDisplays).await {
-        Ok(Reply::Displays(d)) => d.displays,
-        Ok(_) => Vec::new(),
-        Err(e) => {
-            let _ = std::fs::remove_file(&frozen.path);
-            return Err(e);
-        }
-    };
-    if displays.is_empty() {
-        let _ = std::fs::remove_file(&frozen.path);
-        return Err(UiError::new("no_display", "the compositor reported no displays"));
-    }
+    let Reply::Frozen(frozen) = daemon(app, Request::SelectFreeze).await? else { return Err(unexpected()) };
     let _ = app.asset_protocol_scope().allow_file(&frozen.path);
     let state = app.state::<AppState>();
-    *lock(&state.selecting) = Some(Selecting {
-        mode,
-        frozen: frozen.path.clone(),
-        size: (frozen.width, frozen.height),
-        displays,
-        restore,
-    });
+    let id = frozen.id.clone();
+    *lock(&state.selecting) = Some(Selecting { mode, frozen, restore });
     let title = match mode {
         Mode::Shot => "Pinakin: select an area",
         Mode::Record => "Pinakin: select an area to record",
@@ -505,23 +473,43 @@ async fn freeze(app: &AppHandle, mode: Mode, restore: bool) -> Result<()> {
         .focused(true)
         .build();
     if let Err(e) = built {
-        finish_selecting(app, None);
+        lock(&state.selecting).take();
+        discard(app, id).await;
         return Err(UiError::new("internal", format!("opening the overlay: {e}")));
     }
     Ok(())
 }
 
-/// Ends the selection: removes the frozen screenshot if it is still there,
-/// closes the overlay and shows the main window again if it was hidden.
-fn finish_selecting(app: &AppHandle, keep_hidden: Option<bool>) {
+/// Asks the daemon to drop a frozen frame. Failure is only logged: the
+/// daemon drops it anyway after a few minutes.
+async fn discard(app: &AppHandle, id: String) {
+    let result = app.state::<AppState>().daemon.request(Request::SelectDiscard(SelectDiscardArgs { id })).await;
+    if let Err(e) = result {
+        tracing::warn!(code = %e.code, "couldn't drop the frozen frame: {e}");
+    }
+}
+
+/// Ends the selection: drops the frozen frame unless the daemon already
+/// did, closes the overlay, and shows the main window again if it was
+/// hidden, unless `keep_hidden`.
+async fn finish_selecting(app: &AppHandle, keep_hidden: bool, drop_frame: bool) {
     let Some(sel) = lock(&app.state::<AppState>().selecting).take() else { return };
-    let _ = std::fs::remove_file(&sel.frozen);
     if let Some(w) = app.get_webview_window(OVERLAY) {
         let _ = w.destroy();
     }
-    if sel.restore && keep_hidden != Some(true) {
+    if drop_frame {
+        discard(app, sel.frozen.id).await;
+    }
+    if sel.restore && !keep_hidden {
         desktop::show_window(app);
     }
+}
+
+/// The overlay went away without finishing: the compositor closed it, or
+/// it crashed. Drops the frame and brings the window back.
+pub fn overlay_gone(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { finish_selecting(&app, false, true).await });
 }
 
 #[tauri::command]
@@ -534,18 +522,19 @@ pub async fn select_start(app: AppHandle, mode: Mode) -> Result<()> {
 pub fn select_view(window: tauri::WebviewWindow, state: AppS<'_>) -> Result<SelectView> {
     let guard = lock(&state.selecting);
     let sel = guard.as_ref().ok_or_else(|| UiError::new("not_selecting", "no selection is open"))?;
+    let displays = &sel.frozen.displays;
     let display = match window.current_monitor() {
-        Ok(Some(m)) => select::display_at(&sel.displays, m.position().x, m.position().y, m.scale_factor()),
-        _ => sel.displays.first(),
+        Ok(Some(m)) => select::display_at(displays, m.position().x, m.position().y, m.scale_factor()),
+        _ => displays.first(),
     }
     .ok_or_else(|| UiError::new("no_display", "the compositor reported no displays"))?
     .clone();
-    let view = select::view(&display, &sel.displays, sel.size.0, sel.size.1)?;
+    let view = select::view(&display, displays, sel.frozen.width, sel.frozen.height)?;
     Ok(SelectView {
         mode: sel.mode,
-        path: sel.frozen.clone(),
-        image_width: sel.size.0,
-        image_height: sel.size.1,
+        path: sel.frozen.path.clone(),
+        image_width: sel.frozen.width,
+        image_height: sel.frozen.height,
         display,
         view,
     })
@@ -560,31 +549,41 @@ pub enum Selected {
 }
 
 /// Finishes the selection. `display` is the overlay's monitor; `drawn` is
-/// the rectangle, or `None` for the whole monitor. An invalid rectangle
+/// the area, or `None` for the whole monitor. An area that is too small
 /// leaves the overlay open, so the user can draw again.
 #[tauri::command]
-pub async fn select_done(app: AppHandle, display: String, drawn: Option<Drawn>) -> Result<Selected> {
-    let (mode, frozen, crop, region) = {
+pub async fn select_done(app: AppHandle, display: String, drawn: Option<Area>) -> Result<Selected> {
+    let (mode, id, area, region) = {
         let state = app.state::<AppState>();
         let guard = lock(&state.selecting);
         let sel = guard.as_ref().ok_or_else(|| UiError::new("not_selecting", "no selection is open"))?;
         let d = sel
+            .frozen
             .displays
             .iter()
             .find(|d| d.name == display)
             .ok_or_else(|| UiError::new("no_display", format!("no display named {display:?}")))?;
-        let region = select::region(d, drawn, sel.mode)?;
-        let crop = pinakin_core::geometry::Crop { target: region, bounds: select::bounds(&sel.displays)? };
-        (sel.mode, sel.frozen.clone(), crop, region)
+        let area = drawn.unwrap_or(Area {
+            x: 0.0,
+            y: 0.0,
+            width: f64::from(d.logical.width),
+            height: f64::from(d.logical.height),
+        });
+        // Recordings take whole logical pixels, and at least 32 of them.
+        let region = match sel.mode {
+            Mode::Record => Some(select::region(d, drawn)?),
+            Mode::Shot => None,
+        };
+        (sel.mode, sel.frozen.id.clone(), area, region)
     };
     let result = match mode {
-        Mode::Shot => save_selection(&app, frozen, crop).await.map(Selected::Shot),
+        Mode::Shot => save_selection(&app, id, display, area).await,
         Mode::Record => {
             // The overlay mustn't be in the recording, nor the window, unless
             // there is no tray to stop the recording from.
             let tray = app.state::<AppState>().keep_in_tray.load(std::sync::atomic::Ordering::Relaxed);
-            finish_selecting(&app, Some(tray));
-            let args = RecordArgs { region: Some(region), ..RecordArgs::default() };
+            finish_selecting(&app, tray, true).await;
+            let args = RecordArgs { region, ..RecordArgs::default() };
             match daemon(&app, Request::RecordStart(args)).await {
                 Ok(Reply::RecordingStarted(r)) => Ok(Selected::Record(r)),
                 Ok(_) => Err(unexpected()),
@@ -596,8 +595,12 @@ pub async fn select_done(app: AppHandle, display: String, drawn: Option<Drawn>) 
             }
         }
     };
-    if mode == Mode::Shot {
-        finish_selecting(&app, None);
+    // Too small: keep drawing.
+    if let Err(e) = &result
+        && e.code == "invalid_region"
+        && mode == Mode::Shot
+    {
+        return result;
     }
     live::poke(&app);
     match &result {
@@ -614,26 +617,33 @@ pub async fn select_done(app: AppHandle, display: String, drawn: Option<Drawn>) 
     result
 }
 
-/// Crops the frozen screenshot into the screenshot folder and copies it to
-/// the clipboard, while the overlay still has the keyboard (Wayland only
-/// lets a focused app set the clipboard).
-async fn save_selection(
-    app: &AppHandle,
-    frozen: PathBuf,
-    crop: pinakin_core::geometry::Crop,
-) -> Result<Capture> {
-    let config = config(&app.state::<AppState>())?;
-    let (dir, format) = (config.output.screenshot_dir, config.output.screenshot_format);
-    let capture =
-        blocking(move || Ok(pinakin_core::screenshot::finish(&frozen, &dir, format, Some(&crop))?)).await?;
-    if let Err(e) = desktop::copy_image(app, &capture.path).await {
+/// Has the daemon save the area, copies it to the clipboard while the
+/// overlay still has the keyboard (Wayland lets only a focused app set it),
+/// then closes the overlay. The daemon drops the frame on success and on
+/// failure; only an area too small keeps it, and the overlay.
+async fn save_selection(app: &AppHandle, id: String, display: String, area: Area) -> Result<Selected> {
+    let args = SelectSaveArgs { id, display, area };
+    let saved = match daemon(app, Request::SelectSave(args)).await {
+        Ok(Reply::Screenshot(c)) => Ok(c),
+        Ok(_) => Err(unexpected()),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = &saved
+        && e.code == "invalid_region"
+    {
+        return Err(e.clone());
+    }
+    if let Ok(capture) = &saved
+        && let Err(e) = desktop::copy_image(app, &capture.path).await
+    {
         tracing::warn!(error = %e, "couldn't copy the screenshot");
     }
-    Ok(capture)
+    finish_selecting(app, false, saved.is_err()).await;
+    saved.map(Selected::Shot)
 }
 
 /// Closes the overlay without capturing.
 #[tauri::command]
-pub fn select_cancel(app: AppHandle) {
-    finish_selecting(&app, None);
+pub async fn select_cancel(app: AppHandle) {
+    finish_selecting(&app, false, true).await;
 }

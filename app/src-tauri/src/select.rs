@@ -1,14 +1,14 @@
-//! Drag-to-select, like the Snipping Tool (D98). Pinakin takes one
-//! screenshot of the whole desktop first; an overlay shows the focused
-//! monitor's part of it, frozen, and the user drags a rectangle on it. For a
-//! screenshot, that frozen image is cropped, so the picture is what the
-//! screen showed when the user asked. For a recording, the rectangle becomes
-//! the region to record.
+//! Drag-to-select, like the Snipping Tool (D98). The daemon freezes the
+//! whole desktop in one screenshot; an overlay shows the focused monitor's
+//! part of it, and the user drags a rectangle on it. For a screenshot, the
+//! daemon cuts that area from the frozen frame, so the picture is what the
+//! screen showed when the user asked. For a recording, the area becomes the
+//! region to record.
 //!
-//! This module holds the geometry; `commands.rs` runs the flow.
+//! This module holds the overlay's geometry; `commands.rs` runs the flow.
 
 use pinakin_core::geometry::{self, Crop, PixelRect};
-use pinakin_core::{Display, Rect};
+use pinakin_core::{Area, Display, Rect};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, UiError};
@@ -22,15 +22,6 @@ pub const MIN_RECORDING: u32 = 32;
 pub enum Mode {
     Shot,
     Record,
-}
-
-/// A rectangle the user drew, in logical pixels of the overlay's monitor.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-pub struct Drawn {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
 }
 
 /// The display a window is on, from its monitor's position in physical
@@ -58,22 +49,27 @@ pub fn bounds(displays: &[Display]) -> Result<Rect> {
         .ok_or_else(|| UiError::new("no_display", "the compositor reported no displays"))
 }
 
-/// The rectangle the user drew, in desktop coordinates: rounded outwards to
-/// whole pixels and kept inside the display. `None` means the whole display.
-pub fn region(display: &Display, drawn: Option<Drawn>, mode: Mode) -> Result<Rect> {
+/// The area to record, in desktop coordinates: the drawn area rounded
+/// outwards to whole logical pixels and kept inside the display. `None`
+/// means the whole display. Screenshots don't use this: the daemon cuts
+/// them at exact pixels (D98).
+pub fn region(display: &Display, drawn: Option<Area>) -> Result<Rect> {
     let d = display.logical;
     let Some(drawn) = drawn else { return Ok(d) };
-    let clamp = |v: f64, max: u32| v.clamp(0.0, f64::from(max));
-    let (x0, y0) = (clamp(drawn.x, d.width).floor(), clamp(drawn.y, d.height).floor());
-    let x1 = clamp(drawn.x + drawn.width, d.width).ceil();
-    let y1 = clamp(drawn.y + drawn.height, d.height).ceil();
-    let (width, height) = ((x1 - x0) as u32, (y1 - y0) as u32);
-    let min = if mode == Mode::Record { MIN_RECORDING } else { 1 };
-    if width < min || height < min {
-        return Err(UiError::new(
+    let too_small = |w: f64, h: f64| {
+        UiError::new(
             "invalid_region",
-            format!("the area must be at least {min}×{min} pixels; this one is {width}×{height}"),
-        ));
+            format!(
+                "a recording needs an area of at least {MIN_RECORDING}×{MIN_RECORDING} pixels; this one is {w:.0}×{h:.0}"
+            ),
+        )
+    };
+    let a = drawn.clamped(d.width, d.height).ok_or_else(|| too_small(0.0, 0.0))?;
+    let (x0, y0) = (a.x.floor(), a.y.floor());
+    let (x1, y1) = ((a.x + a.width).ceil(), (a.y + a.height).ceil());
+    let (width, height) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    if width < MIN_RECORDING || height < MIN_RECORDING {
+        return Err(too_small(f64::from(width), f64::from(height)));
     }
     Ok(Rect { x: d.x + x0 as i32, y: d.y + y0 as i32, width, height })
 }
@@ -111,37 +107,38 @@ mod tests {
         assert_eq!(px, PixelRect { x: 1280, y: 0, width: 1920, height: 1080 });
     }
 
+    fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
+        Area { x, y, width, height }
+    }
+
     #[test]
-    fn a_drawn_rectangle_becomes_a_desktop_region() {
+    fn a_drawn_area_becomes_a_desktop_region_to_record() {
         let ds = two();
-        let drawn = Drawn { x: 10.4, y: 20.6, width: 99.2, height: 50.0 };
-        let r = region(&ds[1], Some(drawn), Mode::Shot).unwrap();
+        let r = region(&ds[1], Some(area(10.4, 20.6, 99.2, 50.0))).unwrap();
         assert_eq!(r, Rect { x: 1290, y: 20, width: 100, height: 51 });
     }
 
     #[test]
-    fn a_rectangle_past_the_edge_is_kept_inside_the_monitor() {
+    fn an_area_past_the_edge_is_kept_inside_the_monitor() {
         let ds = two();
-        let drawn = Drawn { x: 1200.0, y: -30.0, width: 500.0, height: 100.0 };
-        assert_eq!(
-            region(&ds[0], Some(drawn), Mode::Shot).unwrap(),
-            Rect { x: 1200, y: 0, width: 80, height: 70 }
-        );
+        let r = region(&ds[0], Some(area(1200.0, -30.0, 500.0, 100.0))).unwrap();
+        assert_eq!(r, Rect { x: 1200, y: 0, width: 80, height: 70 });
     }
 
     #[test]
-    fn no_rectangle_means_the_whole_monitor() {
+    fn no_area_means_the_whole_monitor() {
         let ds = two();
-        assert_eq!(region(&ds[1], None, Mode::Record).unwrap(), ds[1].logical);
+        assert_eq!(region(&ds[1], None).unwrap(), ds[1].logical);
     }
 
     #[test]
-    fn recordings_need_at_least_32_pixels_a_side() {
+    fn recordings_need_at_least_32_pixels_a_side_and_say_so() {
         let ds = two();
-        let small = Drawn { x: 0.0, y: 0.0, width: 31.0, height: 200.0 };
-        assert_eq!(region(&ds[0], Some(small), Mode::Record).unwrap_err().code, "invalid_region");
-        assert!(region(&ds[0], Some(small), Mode::Shot).is_ok());
-        let nothing = Drawn { x: 5.0, y: 5.0, width: 0.0, height: 0.0 };
-        assert!(region(&ds[0], Some(nothing), Mode::Shot).is_err());
+        let err = region(&ds[0], Some(area(0.0, 0.0, 31.0, 200.0))).unwrap_err();
+        assert_eq!(err.code, "invalid_region");
+        assert!(err.message.contains("at least 32×32"), "{}", err.message);
+        assert!(err.message.contains("31×200"), "{}", err.message);
+        assert!(region(&ds[0], Some(area(5.0, 5.0, 0.0, 0.0))).is_err());
+        assert!(region(&ds[0], Some(area(0.0, 0.0, 32.0, 32.0))).is_ok());
     }
 }

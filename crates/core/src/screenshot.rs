@@ -13,7 +13,7 @@ use zbus::Connection;
 
 use crate::config::ImageFormat;
 use crate::error::{Error, Result};
-use crate::geometry::{self, Crop};
+use crate::geometry::{self, Crop, PixelRect};
 use crate::{paths, portal};
 
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -52,6 +52,44 @@ pub async fn take_screenshot(conn: &Connection, opts: &ShotOptions) -> Result<Ca
         .map_err(|e| Error::Image(format!("image task failed: {e}")))?
 }
 
+/// Takes the frozen screenshot a selection is drawn on (D98): the whole
+/// desktop, as a PNG in `dir`. Unlike [`take_screenshot`], the portal's own
+/// file is removed even when this fails: a frozen frame is never worth
+/// keeping, so no full-screen image is left behind.
+pub async fn freeze(conn: &Connection, dir: &Path, timeout: Duration) -> Result<Capture> {
+    let uri = portal::screenshot_uri(conn, timeout).await?;
+    let source = file_uri_to_path(&uri)?;
+    let dir = dir.to_owned();
+    tokio::task::spawn_blocking(move || adopt(&source, &dir))
+        .await
+        .map_err(|e| Error::Image(format!("image task failed: {e}")))?
+}
+
+/// Moves the portal's image at `source` into `dir` as a PNG, and removes
+/// `source` whether or not that worked.
+pub fn adopt(source: &Path, dir: &Path) -> Result<Capture> {
+    let result = finish(source, dir, ImageFormat::Png, None);
+    if result.is_err() {
+        match fs::remove_file(source) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(path = %source.display(), error = %e, "could not remove portal's copy"),
+        }
+    }
+    result
+}
+
+/// Saves the pixels `px` of the image at `source` into `dir`, encoded as
+/// `format`. `source` is left alone. On error nothing is left in `dir`.
+pub fn save_area(source: &Path, dir: &Path, format: ImageFormat, px: PixelRect) -> Result<Capture> {
+    reencode_with(source, dir, format, |w, h| {
+        if px.x.saturating_add(px.width) > w || px.y.saturating_add(px.height) > h || px.width == 0 || px.height == 0 {
+            return Err(Error::InvalidRegion(format!("{px:?} is outside the {w}x{h} image")));
+        }
+        Ok(Some(px))
+    })
+}
+
 /// Converts a `file://` URI (possibly percent-encoded) to a local path.
 pub fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
     let parsed = url::Url::parse(uri).map_err(|_| Error::UnsupportedUri(uri.to_owned()))?;
@@ -87,6 +125,17 @@ fn copy_png(source: &Path, dir: &Path) -> Result<Capture> {
 }
 
 fn reencode(source: &Path, dir: &Path, format: ImageFormat, crop: Option<&Crop>) -> Result<Capture> {
+    reencode_with(source, dir, format, |w, h| crop.map(|c| geometry::to_pixels(c, w, h)).transpose())
+}
+
+/// Decodes `source`, crops it to the pixels `cut` picks for its size, and
+/// writes it to `dir` as `format`.
+fn reencode_with(
+    source: &Path,
+    dir: &Path,
+    format: ImageFormat,
+    cut: impl FnOnce(u32, u32) -> Result<Option<PixelRect>>,
+) -> Result<Capture> {
     let img = image::ImageReader::open(source)
         .map_err(|e| Error::io(format!("opening {}", source.display()), e))?
         .with_guessed_format()
@@ -94,11 +143,8 @@ fn reencode(source: &Path, dir: &Path, format: ImageFormat, crop: Option<&Crop>)
         .decode()
         .map_err(|e| Error::Image(format!("decoding {}: {e}", source.display())))?;
 
-    let img = match crop {
-        Some(crop) => {
-            let px = geometry::to_pixels(crop, img.width(), img.height())?;
-            img.crop_imm(px.x, px.y, px.width, px.height)
-        }
+    let img = match cut(img.width(), img.height())? {
+        Some(px) => img.crop_imm(px.x, px.y, px.width, px.height),
         None => img,
     };
     let (width, height) = (img.width(), img.height());
@@ -171,6 +217,44 @@ mod tests {
 
     fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
         Rect { x, y, width, height }
+    }
+
+    #[test]
+    fn adopt_moves_the_portal_image_and_removes_it_on_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("frozen");
+        let source = tmp.path().join("portal.png");
+        write_png(&source, 40, 20);
+        let cap = adopt(&source, &out).unwrap();
+        assert!(!source.exists(), "the portal's copy is removed");
+        assert_eq!((cap.width, cap.height), (40, 20));
+
+        // Not an image: the portal's copy goes too, and nothing is written.
+        let broken = tmp.path().join("broken.png");
+        fs::write(&broken, b"not an image").unwrap();
+        assert!(adopt(&broken, &out).is_err());
+        assert!(!broken.exists(), "a failed freeze leaves no portal copy");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn save_area_cuts_exact_pixels_and_keeps_the_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("frozen.png");
+        write_png(&source, 64, 32);
+        let out = tmp.path().join("out");
+        let px = PixelRect { x: 5, y: 7, width: 9, height: 3 };
+        let cap = save_area(&source, &out, ImageFormat::Png, px).unwrap();
+        assert!(source.exists());
+        let img = image::open(&cap.path).unwrap();
+        assert_eq!(img.dimensions(), (9, 3));
+        assert_eq!(img.get_pixel(0, 0).0[..2], [5, 7]);
+        assert_eq!(img.get_pixel(8, 2).0[..2], [13, 9]);
+
+        let outside = PixelRect { x: 60, y: 0, width: 9, height: 3 };
+        let err = save_area(&source, &out, ImageFormat::Png, outside).unwrap_err();
+        assert_eq!(err.code(), "invalid_region");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 1, "a failed save writes nothing");
     }
 
     #[test]

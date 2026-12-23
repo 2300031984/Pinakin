@@ -88,6 +88,9 @@ fn summary(reply: &Reply) -> Value {
         Reply::PrivateMode(p) => {
             json!({"on": p.on, "stopped": p.stopped.as_ref().map(|s| &s.path)})
         }
+        // A frozen frame is not a saved capture: no path (D98).
+        Reply::Frozen(f) => json!({"frozen": true, "width": f.width, "height": f.height}),
+        Reply::Discarded { removed } => json!({"saved": false, "removed": removed}),
     }
 }
 

@@ -15,5 +15,5 @@ pub mod screenshot;
 
 pub use config::{Config, ImageFormat};
 pub use error::{Error, Result};
-pub use geometry::{Display, Rect, Target};
+pub use geometry::{Area, Display, Rect, Target};
 pub use screenshot::{Capture, ShotOptions, take_screenshot};

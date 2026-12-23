@@ -23,7 +23,7 @@ use crate::protocol::{
     Reply, Request, Response, ScreenshotArgs, Status, StopArgs, describe_target,
 };
 use crate::recording::{Recordings, VideoSource};
-use crate::{consent, library};
+use crate::{consent, library, select};
 
 /// Source of the monitor layout. Real daemons ask Wayland; tests use a fixed list.
 pub trait DisplaySource: Send + Sync + 'static {
@@ -66,6 +66,8 @@ pub struct Options {
     pub approvals: Option<PathBuf>,
     /// How long an approval prompt waits for the user.
     pub approval_timeout: Duration,
+    /// How long a frozen frame for a selection lives unsaved (D98).
+    pub frozen_ttl: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +104,7 @@ impl Options {
             audit_log: AuditLog::default_path(),
             approvals: Approvals::default_path(),
             approval_timeout: crate::approval::APPROVAL_TIMEOUT,
+            frozen_ttl: Duration::from_secs(crate::protocol::FROZEN_TTL_SECS),
         })
     }
 }
@@ -123,8 +126,8 @@ pub(crate) struct State {
     pub(crate) opts: Options,
     started: Instant,
     /// Portal captures run one at a time.
-    capture_lock: Mutex<()>,
-    pending: AtomicUsize,
+    pub(crate) capture_lock: Mutex<()>,
+    pub(crate) pending: AtomicUsize,
     pub(crate) recordings: Recordings,
     private: AtomicBool,
     pub(crate) approvals: Approvals,
@@ -132,6 +135,9 @@ pub(crate) struct State {
     /// Screenshots being taken, for the indicator.
     shots: StdMutex<Vec<(u64, Activity)>>,
     next_shot: AtomicU64,
+    /// The frozen frame of a selection in progress (D98).
+    pub(crate) frozen: select::Slot,
+    pub(crate) next_frozen: AtomicU64,
 }
 
 impl State {
@@ -182,6 +188,9 @@ pub fn bind(opts: Options) -> Result<Started, StartError> {
     fs::set_permissions(&socket_path, Permissions::from_mode(0o600))
         .map_err(io_err(format!("securing {}", socket_path.display())))?;
 
+    // Frames for selections don't outlive the daemon that took them.
+    select::sweep(dir);
+
     // The config's private_mode is the state at start (5.5).
     let private = match Config::load(&opts.config_path) {
         Ok(c) => c.privacy.private_mode,
@@ -205,6 +214,8 @@ pub fn bind(opts: Options) -> Result<Started, StartError> {
             private: AtomicBool::new(private),
             shots: StdMutex::new(Vec::new()),
             next_shot: AtomicU64::new(0),
+            frozen: Arc::default(),
+            next_frozen: AtomicU64::new(0),
         }),
         _lock: lock,
     }))
@@ -232,6 +243,7 @@ impl Daemon {
             }
         }
         self.state.recordings.shutdown().await;
+        select::drop_frame(&self.state.frozen);
         let _ = fs::remove_file(&self.socket_path);
         tracing::info!("daemon stopped");
     }
@@ -296,6 +308,9 @@ async fn dispatch(client: &Client, request: Request, state: &State) -> Result<Re
         Request::ListCaptures(args) => library::list_captures(args, state).await.map(Reply::Captures),
         Request::ExtractFrames(args) => library::extract_frames(args, state).await.map(Reply::Frames),
         Request::SetPrivateMode(args) => Ok(Reply::PrivateMode(set_private(args, state).await)),
+        Request::SelectFreeze => select::freeze(client, state).await.map(Reply::Frozen),
+        Request::SelectSave(args) => select::save(args, client, state).await.map(Reply::Screenshot),
+        Request::SelectDiscard(args) => Ok(Reply::Discarded { removed: select::discard(&args, state) }),
     }
 }
 
@@ -309,6 +324,9 @@ async fn set_private(args: PrivateArgs, state: &State) -> PrivateState {
         None => !state.private.fetch_xor(true, Ordering::SeqCst),
     };
     tracing::info!(on, "private mode switched");
+    if on && select::drop_frame(&state.frozen) {
+        tracing::info!("private mode dropped the frozen frame of a selection");
+    }
     let stopped = if on {
         match state.recordings.stop(StopArgs::default()).await {
             Ok(saved) => Some(saved),
@@ -339,13 +357,13 @@ fn status(state: &State) -> Status {
 }
 
 /// Lists a screenshot in `status` while it is being taken.
-struct Shooting<'a> {
+pub(crate) struct Shooting<'a> {
     state: &'a State,
     id: u64,
 }
 
 impl<'a> Shooting<'a> {
-    fn new(state: &'a State, activity: Activity) -> Self {
+    pub(crate) fn new(state: &'a State, activity: Activity) -> Self {
         let id = state.next_shot.fetch_add(1, Ordering::SeqCst);
         state.shots.lock().unwrap().push((id, activity));
         Shooting { state, id }
@@ -358,10 +376,10 @@ impl Drop for Shooting<'_> {
     }
 }
 
-struct Pending<'a>(&'a AtomicUsize);
+pub(crate) struct Pending<'a>(&'a AtomicUsize);
 
 impl<'a> Pending<'a> {
-    fn new(counter: &'a AtomicUsize) -> Self {
+    pub(crate) fn new(counter: &'a AtomicUsize) -> Self {
         counter.fetch_add(1, Ordering::SeqCst);
         Pending(counter)
     }

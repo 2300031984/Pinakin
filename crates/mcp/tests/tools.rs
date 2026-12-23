@@ -103,6 +103,7 @@ impl Harness {
             audit_log: Some(audit.clone()),
             approvals: None,
             approval_timeout: Duration::from_secs(30),
+            frozen_ttl: std::time::Duration::from_secs(300),
         };
         let Started::Ready(daemon) = server::bind(opts).unwrap() else { panic!("fresh dir") };
         let socket = daemon.socket_path().to_owned();

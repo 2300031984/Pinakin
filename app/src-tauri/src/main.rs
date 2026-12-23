@@ -238,13 +238,19 @@ fn main() -> ExitCode {
             live::start(handle);
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && window.state::<AppState>().keep_in_tray.load(Ordering::Relaxed)
+        .on_window_event(|window, event| match event {
+            // Closing the main window hides it while a tray shows the icon.
+            WindowEvent::CloseRequested { api, .. }
+                if window.label() == "main"
+                    && window.state::<AppState>().keep_in_tray.load(Ordering::Relaxed) =>
             {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            // The overlay closed by the compositor, or gone with its web
+            // process: drop the frozen frame (D98).
+            WindowEvent::Destroyed if window.label() == "select" => commands::overlay_gone(window.app_handle()),
+            _ => {}
         })
         .build(tauri::generate_context!());
     let app = match app {
