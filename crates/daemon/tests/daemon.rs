@@ -200,6 +200,21 @@ async fn full_screenshot_goes_to_configured_folder() {
     daemon.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_scale_layout_refuses_scoped_screenshot_before_portal() {
+    let bus = PrivateBus::start();
+    let portal_dir = tempfile::tempdir().unwrap();
+    let portal = MockPortal::start(&bus, FULL, portal_dir.path()).await;
+    let mut displays = two_displays();
+    displays[1].scale = 1.0;
+    let daemon = TestDaemon::start(&bus, displays, TIMEOUT).await;
+    let result = daemon.shot(ScreenshotArgs { display: Some("A".into()), ..Default::default() }).await;
+    assert_eq!(result.unwrap_err().0, "invalid_region");
+    assert!(portal.calls().is_empty());
+    assert!(daemon.shot(ScreenshotArgs::default()).await.is_ok());
+    daemon.stop().await;
+}
+
 /// M2 exit criterion: concurrent clients get correct, separate results, and
 /// the daemon stays responsive while captures run.
 #[tokio::test(flavor = "multi_thread")]
@@ -643,6 +658,23 @@ async fn a_different_monitor_than_asked_is_refused() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     daemon.stop_recording(None).await.unwrap();
     daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scoped_recording_requires_portal_monitor_metadata() {
+    for cast in [
+        Cast::Share { position: None, size: Some((100, 100)) },
+        Cast::Share { position: Some((0, 0)), size: None },
+        Cast::Share { position: None, size: None },
+    ] {
+        let (_bus, portal, daemon, _p) = cast_setup(cast).await;
+        let (code, _) =
+            daemon.record(RecordArgs { display: Some("A".into()), ..Default::default() }).await.unwrap_err();
+        assert_eq!(code, "source_unverified");
+        assert_eq!(portal.closed_sessions(), 1);
+        assert_eq!(count_files(&daemon.videos), 0);
+        daemon.stop().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

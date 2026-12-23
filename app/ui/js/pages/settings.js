@@ -315,11 +315,12 @@ export function mount(root, params) {
 
   // ---------- Shortcuts ----------
 
-  const NAMES = { niri: 'niri', hyprland: 'Hyprland', cosmic: 'COSMIC' };
+  const NAMES = { niri: 'niri', hyprland: 'Hyprland', cosmic: 'COSMIC', gnome: 'GNOME' };
   const NOTES = {
     niri: 'Or save it as pinakin.kdl beside config.kdl, and add include "pinakin.kdl" to config.kdl. niri reloads its config when you save it.',
     hyprland: 'Hyprland reloads its config when you save it.',
     cosmic: 'COSMIC keeps shortcuts in its settings, so add them there.',
+    gnome: 'GNOME keeps shortcuts in its settings. Check for existing shortcut conflicts before adding them.',
   };
 
   function shortcuts(host) {
@@ -404,7 +405,7 @@ export function mount(root, params) {
 
     function renderChoice() {
       const s = data.snippets.find((x) => x.compositor === chosen) ?? data.snippets[0];
-      if (s.compositor === 'cosmic') target.textContent = `Add these in ${s.target}`;
+      if (s.compositor === 'cosmic' || s.compositor === 'gnome') target.textContent = `Add these in ${s.target}`;
       else if (s.compositor === 'niri' && data.niri) target.textContent = 'This is what Save file writes';
       else target.textContent = `Paste into ${s.target}`;
       note.textContent = s.compositor === 'niri' && data.niri ? '' : (NOTES[s.compositor] ?? '');
