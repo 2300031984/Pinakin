@@ -7,7 +7,9 @@
 #
 # Started by hand from the Actions tab, it is a dry run: the same checks
 # and builds, with the release files kept as an artifact of the run. A dry
-# run makes no attestation and no release, and never needs a tag.
+# run makes no attestation and no release, and never needs a tag. A pull
+# request that changes this file or packaging/release/ gets a dry run too,
+# since GitHub can start a workflow by hand only once it is on main.
 name: Release
 
 on:
@@ -19,6 +21,10 @@ on:
         description: "Also check the versions against this tag, such as v0.1.0 (optional)"
         required: false
         default: ""
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/release/**
 
 # Each job asks for what it needs. Only the release job can write to the
 # repository.
@@ -26,7 +32,9 @@ permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a pull request replaces its dry run; tag runs always
+  # finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   version:
