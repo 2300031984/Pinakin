@@ -313,7 +313,7 @@ pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
         env("NIRI_SOCKET").is_some(),
         env("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
     );
-    let snippets = [Compositor::Niri, Compositor::Hyprland, Compositor::Cosmic]
+    let snippets = [Compositor::Niri, Compositor::Hyprland, Compositor::Cosmic, Compositor::Gnome]
         .into_iter()
         .map(|c| Snippet { compositor: c, target: shortcuts::target(c), text: shortcuts::snippet(c, &binds) })
         .collect();

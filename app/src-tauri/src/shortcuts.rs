@@ -62,6 +62,7 @@ pub enum Compositor {
     Niri,
     Hyprland,
     Cosmic,
+    Gnome,
 }
 
 /// One bind, ready to show.
@@ -355,6 +356,8 @@ pub fn detect(current_desktop: Option<&str>, niri_socket: bool, hyprland_signatu
         Some(Compositor::Niri)
     } else if hyprland_signature {
         Some(Compositor::Hyprland)
+    } else if current_desktop.unwrap_or("").split(':').any(|name| name.eq_ignore_ascii_case("gnome")) {
+        Some(Compositor::Gnome)
     } else {
         None
     }
@@ -371,6 +374,7 @@ pub fn target(c: Compositor) -> &'static str {
         Compositor::Niri => "~/.config/niri/pinakin.kdl",
         Compositor::Hyprland => "~/.config/hypr/hyprland.conf",
         Compositor::Cosmic => "COSMIC Settings",
+        Compositor::Gnome => "GNOME Settings",
     }
 }
 
@@ -418,11 +422,14 @@ pub fn snippet(c: Compositor, binds: &[Bind]) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        Compositor::Cosmic => {
-            let mut out = String::from(
+        Compositor::Cosmic | Compositor::Gnome => {
+            let mut out = String::from(if c == Compositor::Gnome {
+                "1. Open GNOME Settings > Keyboard > View and Customize Shortcuts.\n\
+                 2. Choose Custom Shortcuts, then Add Shortcut, once for each line:\n"
+            } else {
                 "1. Open COSMIC Settings, then Input Devices > Keyboard > Keyboard shortcuts.\n\
-                 2. Choose Custom shortcuts, then Add shortcut, once for each line:\n",
-            );
+                 2. Choose Custom shortcuts, then Add shortcut, once for each line:\n"
+            });
             for (bind, _) in actions {
                 out += &format!("   {}: command \"{}\", keys {}\n", bind.label, bind.command, bind.keys);
             }
@@ -466,6 +473,13 @@ mod tests {
     }
 
     #[test]
+    fn gnome_gets_custom_shortcut_steps() {
+        let text = snippet(Compositor::Gnome, &defaults());
+        assert!(text.contains("GNOME Settings"));
+        assert!(text.contains("Take a screenshot: command \"pinakin shot\", keys Super+Shift+S"));
+    }
+
+    #[test]
     fn shortcuts_are_checked() {
         for good in ["Super+Shift+S", "mod+r", "Print", "Ctrl+Alt+F12"] {
             assert!(check_keys(good).is_ok(), "{good}");
@@ -491,6 +505,9 @@ mod tests {
         assert_eq!(detect(Some("Hyprland"), false, false), Some(Compositor::Hyprland));
         assert_eq!(detect(Some("COSMIC"), false, false), Some(Compositor::Cosmic));
         assert_eq!(detect(Some("GNOME"), true, false), Some(Compositor::Niri));
+        assert_eq!(detect(Some("ubuntu:GNOME"), false, false), Some(Compositor::Gnome));
+        assert_eq!(detect(Some("gnome"), false, false), Some(Compositor::Gnome));
+        assert_eq!(detect(Some("GNOME:Hyprland"), false, false), Some(Compositor::Hyprland));
         assert_eq!(detect(None, false, true), Some(Compositor::Hyprland));
         assert_eq!(detect(Some("KDE"), false, false), None);
     }

@@ -145,7 +145,7 @@ fn to_display(index: usize, out: &Output) -> Option<Display> {
             let physical_w = if out.rotated { mh } else { mw };
             f64::from(physical_w) / f64::from(w)
         }
-        None => 1.0,
+        None => 0.0, // Unknown, so scoped screenshots can fail closed.
     };
     Some(Display {
         name: out.name.clone().unwrap_or_else(|| format!("output-{index}")),
@@ -197,6 +197,6 @@ mod tests {
         out.name = None;
         let d = to_display(3, &out).unwrap();
         assert_eq!(d.name, "output-3");
-        assert_eq!(d.scale, 1.0);
+        assert_eq!(d.scale, 0.0);
     }
 }
