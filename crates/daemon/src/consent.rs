@@ -6,6 +6,8 @@
 //!    `agent_full_display` is on.
 //! 4. Agent requests that capture or show captures need approval
 //!    (`agent_approval`).
+//! 5. Selections are for the person at the screen: agents can't freeze,
+//!    save or drop one (D98).
 
 use pinakin_core::Config;
 
@@ -22,7 +24,10 @@ pub(crate) fn private_mode_error() -> ErrorReply {
 
 /// Whether the request takes a new screenshot or recording.
 fn is_capture(request: &Request) -> bool {
-    matches!(request, Request::Screenshot(_) | Request::RecordStart(_))
+    matches!(
+        request,
+        Request::Screenshot(_) | Request::RecordStart(_) | Request::SelectFreeze | Request::SelectSave(_)
+    )
 }
 
 /// What an agent asks for, in words for the approval prompt; `None` when the
@@ -41,7 +46,13 @@ fn approval_subject(client: &Client, request: &Request) -> Option<String> {
         }
         Request::ListCaptures(_) => "list your screenshots and recordings".to_owned(),
         Request::ExtractFrames(a) => format!("see frames of the recording {}", a.path.display()),
-        Request::Status | Request::RecordStop(_) | Request::ListDisplays | Request::SetPrivateMode(_) => {
+        Request::Status
+        | Request::RecordStop(_)
+        | Request::ListDisplays
+        | Request::SetPrivateMode(_)
+        | Request::SelectFreeze
+        | Request::SelectSave(_)
+        | Request::SelectDiscard(_) => {
             return None;
         }
     };
@@ -58,6 +69,12 @@ pub(crate) async fn check(client: &Client, request: &Request, state: &State) -> 
     }
     if matches!(request, Request::SetPrivateMode(_)) {
         return Err(ErrorReply::new("agent_not_allowed", "agents can't switch private mode"));
+    }
+    if matches!(request, Request::SelectFreeze | Request::SelectSave(_) | Request::SelectDiscard(_)) {
+        return Err(ErrorReply::new(
+            "agent_not_allowed",
+            "selections are drawn by the person at the screen; agents pass a display or region",
+        ));
     }
 
     let config = Config::load(&state.opts.config_path)?;

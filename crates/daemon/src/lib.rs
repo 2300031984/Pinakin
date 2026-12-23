@@ -10,6 +10,7 @@ mod consent;
 mod library;
 pub mod protocol;
 pub mod recording;
+pub mod select;
 pub mod server;
 
 /// `$XDG_RUNTIME_DIR/pinakin`, or `None` when `XDG_RUNTIME_DIR` is unset.

@@ -3,11 +3,11 @@
 
 import { call } from '../api.js';
 import { icon } from '../icons.js';
-import { setPrivate, startDaemon, stopRecording, startRecording, takeScreenshot } from '../actions.js';
+import { selectArea, setPrivate, startDaemon, stopRecording, startRecording, takeScreenshot } from '../actions.js';
 import { recall, recordingElapsed, remember, state, subscribe } from '../store.js';
 import { tile, tileGrid } from '../tiles.js';
 import {
-  busy, button, field, fill, formatDuration, h, iconBox, kbd, keepFocus, pageHead, sectionHead, select, showError,
+  busy, button, fill, formatDuration, h, iconBox, kbd, keepFocus, pageHead, sectionHead, select,
 } from '../ui.js';
 
 /** ` for claude-code` when an agent asked; nothing when you did. */
@@ -137,29 +137,17 @@ export function mount(root) {
     onClick: (e) => busy(e.currentTarget, () => takeScreenshot({ display: chosenDisplay('shotDisplay') || null }), 'Capturing…'),
   });
 
-  const region = recall('region', { x: 0, y: 0, width: 1280, height: 720 });
-  const coord = (name, label) => field({
-    type: 'number', value: region[name], label, min: name === 'width' || name === 'height' ? '1' : null, step: '1',
-    inputmode: 'numeric',
-    onCommit: (v) => { region[name] = Number(v); remember('region', region); },
-  });
-  const coords = [coord('x', 'X'), coord('y', 'Y'), coord('width', 'Width'), coord('height', 'Height')];
-  const regionButton = button({
-    kind: 'secondary', icon: 'region', label: 'Capture region',
-    onClick: (e) => {
-      const r = {};
-      for (const [i, name] of ['x', 'y', 'width', 'height'].entries()) r[name] = Number(coords[i].value);
-      const bad = Object.entries(r).find(([k, v]) => !Number.isInteger(v) || ((k === 'width' || k === 'height') && v < 1));
-      if (bad) {
-        showError({ message: `${bad[0]} must be a whole number${bad[0] === 'width' || bad[0] === 'height' ? ' above 0' : ''}.` }, 'Check the region');
-        coords[['x', 'y', 'width', 'height'].indexOf(bad[0])].focus();
-        return undefined;
-      }
-      Object.assign(region, r);
-      remember('region', region);
-      return busy(e.currentTarget, () => takeScreenshot({ region: r }), 'Capturing…');
-    },
-  });
+  // Drag-to-select, like the Snipping Tool (D98).
+  const areaKeys = h('span', { style: 'display: contents' });
+  const areaButtons = h('div', { class: 'controls' },
+    button({
+      kind: 'secondary', icon: 'record', label: 'Record area',
+      onClick: (e) => busy(e.currentTarget, () => selectArea('record'), 'Selecting…'),
+    }),
+    button({
+      kind: 'primary', icon: 'region', label: 'Select area',
+      onClick: (e) => busy(e.currentTarget, () => selectArea('shot'), 'Selecting…'),
+    }));
 
   const recButtonHost = h('span', { style: 'display: contents' });
 
@@ -173,8 +161,8 @@ export function mount(root) {
   const actions = h('div', { class: 'actions' },
     card('camera', '', 'Screenshot', shotCaption, shotKeys,
       h('div', { class: 'controls' }, shotSelectHost, shotButton)),
-    card('region', '', 'Region', h('p', { class: 'caption', text: 'x, y, width and height, in logical pixels.' }), null,
-      h('div', { class: 'coords' }, coords), regionButton),
+    card('region', '', 'Area', h('p', { class: 'caption', text: 'Drag a rectangle on the screen. Esc cancels.' }), areaKeys,
+      areaButtons),
     card('record', 'rec', 'Record', recCaption, recKeys,
       h('div', { class: 'controls' }, recSelectHost, recButtonHost)));
 
@@ -201,6 +189,7 @@ export function mount(root) {
       binds = null;
     }
     keysFor(shotKeys, 'screenshot');
+    keysFor(areaKeys, 'select');
     keysFor(recKeys, 'record');
   }
 

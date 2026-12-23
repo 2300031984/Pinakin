@@ -144,6 +144,9 @@ niri: niri 26.04 from Fedora's repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | partly, with a debug build on one 1920×1080 monitor at scale 1, 2026-12-23 (not with the package): a drag saved the exact area and copied it, and the frame was removed; the focused monitor on a two-monitor setup is not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | with a debug build of the first version only, 2026-12-23: a dragged area was recorded; the 32×32 message on screen is not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | Esc only, with a debug build, 2026-12-23: the frame was removed and nothing saved; right click, Enter, Whole screen and the window coming back are not tested |
 
 ### Fedora 44 with Hyprland
 
@@ -164,6 +167,9 @@ Hyprland: not in Fedora's repos; from a COPR (O20).
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### Fedora 44 with COSMIC
 
@@ -184,6 +190,9 @@ COSMIC: from Fedora's repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### openSUSE Tumbleweed with niri
 
@@ -204,6 +213,9 @@ niri: from the default repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### openSUSE Tumbleweed with Hyprland
 
@@ -224,6 +236,9 @@ Hyprland: from the default repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### openSUSE Tumbleweed with COSMIC
 
@@ -244,6 +259,9 @@ COSMIC: from the default repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### openSUSE Leap 16.0 with niri
 
@@ -264,6 +282,9 @@ niri: only niri 0.1.9 is packaged (O19).
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### Arch Linux with niri
 
@@ -284,6 +305,9 @@ niri: from the default repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### Arch Linux with Hyprland
 
@@ -304,6 +328,9 @@ Hyprland: from the default repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### Arch Linux with COSMIC
 
@@ -324,6 +351,9 @@ COSMIC: from the default repos.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### Debian 13
 
@@ -352,6 +382,9 @@ Hyprland: 0.53.3 from universe.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |
 
 ### Pop!_OS 24.04 with COSMIC
 
@@ -372,3 +405,6 @@ COSMIC: Pop!_OS's own desktop.
 | S11 | Claude Code captures through MCP (Manual M4 check) | not tested |
 | S12 | Private mode blocks keybinds, the CLI and agents | not tested |
 | S13 | The shipped `portals.conf` example picks a working Screenshot and ScreenCast backend | not tested |
+| S14 | `pinakin-app --select` and its key: the frozen screen shows on the focused monitor; the dragged area is saved and copied, without the overlay in it | not tested |
+| S15 | `pinakin-app --select-record`: the dragged area is recorded; areas under 32×32 are refused in the overlay | not tested |
+| S16 | Esc, right click, Enter and Whole screen do what the bar says; the window comes back afterwards if it was open | not tested |

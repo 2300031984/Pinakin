@@ -1,0 +1,119 @@
+/* The drag-to-select overlay (D98). Always dark: it sits over a dimmed
+   picture of the screen, whatever the theme. */
+
+:root {
+  color-scheme: dark;
+  --accent: #8b95ff;
+  --rec: #ff5d6a;
+  --text: #e9ebee;
+  --surface: rgb(25 28 34 / 0.94);
+  --border: #3a414c;
+  --dim: rgb(0 0 0 / 0.45);
+  --font: "Inter", "Adwaita Sans", "Cantarell", system-ui, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #000;
+  color: var(--text);
+  font: 400 13px/18px var(--font);
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#frozen {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+
+/* Dims the whole screen until a rectangle is drawn; the box then dims
+   everything around itself instead. */
+#veil {
+  position: absolute;
+  inset: 0;
+  background: var(--dim);
+}
+
+body.drawing #veil { display: none; }
+
+#box {
+  position: absolute;
+  outline: 1px solid var(--accent);
+  box-shadow: 0 0 0 100vmax var(--dim);
+  pointer-events: none;
+}
+
+body.record #box { outline-color: var(--rec); }
+body.too-small #box { outline-style: dashed; }
+
+#size {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Above the box when it reaches the bottom edge. */
+#box.low #size { top: auto; bottom: calc(100% + 6px); }
+
+.bar {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  cursor: default;
+  white-space: nowrap;
+}
+
+body.drawing .bar { opacity: 0.35; pointer-events: none; }
+
+#hint.error { color: var(--rec); }
+
+.bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bar button:hover { background: rgb(255 255 255 / 0.08); }
+.bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bar button:disabled { opacity: 0.5; cursor: default; }
+
+kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: 11px/16px var(--font);
+  color: #a2aab6;
+}
+
+body.busy, body.busy * { cursor: progress !important; }

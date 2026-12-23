@@ -69,6 +69,7 @@ impl TestDaemon {
             audit_log: None,
             approvals: None,
             approval_timeout: timeout,
+            frozen_ttl: std::time::Duration::from_secs(300),
         };
         let Started::Ready(daemon) = server::bind(opts).unwrap() else {
             panic!("a fresh runtime dir cannot have a daemon");
@@ -437,6 +438,7 @@ async fn socket_is_user_only_and_single_instance() {
         audit_log: None,
         approvals: None,
         approval_timeout: TIMEOUT,
+        frozen_ttl: std::time::Duration::from_secs(300),
     })
     .unwrap();
     assert!(matches!(second, Started::AlreadyRunning));
@@ -469,6 +471,7 @@ async fn stale_socket_is_replaced() {
         audit_log: None,
         approvals: None,
         approval_timeout: TIMEOUT,
+        frozen_ttl: std::time::Duration::from_secs(300),
     })
     .unwrap() else {
         panic!("no daemon holds the lock");

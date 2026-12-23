@@ -10,7 +10,7 @@ import * as settings from './pages/settings.js';
 import {
   emit, loadCaptures, loadSettings, recordingElapsed, refreshStatus, setStatus, state, subscribe,
 } from './store.js';
-import { button, closeMenu, fill, formatDuration, h, showError } from './ui.js';
+import { button, closeMenu, fill, formatDuration, h, showError, toast } from './ui.js';
 
 const PAGES = { home, gallery, activity, settings };
 const ORDER = ['home', 'gallery', 'activity', 'settings'];
@@ -128,6 +128,7 @@ async function start() {
     loadCaptures();
   });
   on('toast', (error) => showError(error, 'The tray action failed'));
+  on('announce', ({ title, detail }) => { toast(title, { detail }); loadCaptures(); });
 
   subscribe('status', renderDaemon);
   subscribe('displays', renderDaemon);

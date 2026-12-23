@@ -6,7 +6,7 @@ A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI age
 
 ## Features (planned for v1)
 
-- Screenshots of the full screen, a display, or a region
+- Screenshots of the full screen, a display, or an area you drag out on the screen, like the Snipping Tool
 - Screen recording to MP4 (H.264) with hardware encoding when available
 - Agent control over MCP, with private mode, approval, scoped captures, and an audit log
 - Desktop UI (Tauri 2) for captures, gallery, agent activity, and settings
@@ -102,10 +102,12 @@ pinakin status      # show daemon and recording state
 pinakin-app            # open the window (a second run shows the open one)
 pinakin-app --toggle   # show or hide the window, for a keybind
 pinakin-app --hidden   # start in the tray, for autostart
+pinakin-app --select   # drag out an area of the screen and save it (Super+Shift+S)
+pinakin-app --select-record  # drag out an area and record it
 ```
 
 The window has four pages:
-- **Home:** take a screenshot, a region or a recording, switch private mode, and see what is being captured and for whom.
+- **Home:** take a screenshot, select an area or record, switch private mode, and see what is being captured and for whom.
 - **Gallery:** your captures with thumbnails. Filter them by kind and by source (you or an agent), and open, copy, show in the folder or delete them.
 - **Agent activity:** the audit log, live.
 - **Settings:** the config file's settings. It also connects Claude Code or Codex in one click, lists the agents you approved (so you can revoke one), and shows the keybinds to paste for your compositor.
@@ -114,7 +116,7 @@ The tray icon is grey when idle, red while recording, and violet in private mode
 
 `shot` and `toggle` take `--display NAME` or `--region X,Y,W,H` (compositor coordinates). `toggle` also takes `--fps N` (1 to 120). Without `--display` or `--region`, `toggle` records the monitor you choose in the portal dialog. After the first time, Pinakin remembers your choice and skips the dialog. Recordings are saved as MP4 (H.264) in `~/Videos/Pinakin/`.
 
-Display- and region-scoped recordings require the portal to report the shared monitor's position and size; otherwise they fail with `source_unverified`. Scoped screenshots are unavailable when display scales differ or cannot be determined, because their crop cannot be verified safely.
+Display- and region-scoped recordings require the portal to report the shared monitor's position and size; otherwise they fail with `source_unverified`. Scoped screenshots, and areas selected with `pinakin-app --select`, are unavailable when display scales differ or cannot be determined, because their crop cannot be verified safely.
 
 ### Keyboard shortcuts
 
@@ -130,7 +132,8 @@ niri reloads its config as soon as you save it. Or write the binds yourself:
 
 ```kdl
 binds {
-    Mod+Shift+S { spawn "pinakin" "shot"; }
+    Mod+Shift+S { spawn "pinakin-app" "--select"; }
+    Mod+Shift+A { spawn "pinakin" "shot"; }
     Mod+Alt+V { spawn "pinakin" "toggle"; }
 }
 ```
@@ -138,14 +141,16 @@ binds {
 **Hyprland 0.57 and newer** read only Lua. Save the binds as `~/.config/hypr/pinakin.lua` and add `require("pinakin")` to `hyprland.lua`:
 
 ```lua
-hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))
+hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin-app --select"))
+hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd("pinakin shot"))
 hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("pinakin toggle"))
 ```
 
 **Hyprland 0.56 and older** (`~/.config/hypr/hyprland.conf`):
 
 ```
-bind = $mainMod SHIFT, S, exec, pinakin shot
+bind = $mainMod SHIFT, S, exec, pinakin-app --select
+bind = $mainMod SHIFT, A, exec, pinakin shot
 bind = $mainMod ALT, V, exec, pinakin toggle
 ```
 
@@ -153,7 +158,7 @@ bind = $mainMod ALT, V, exec, pinakin toggle
 
 **GNOME:** open Settings › Shortcuts in Pinakin for the commands and keys, then add them in GNOME's keyboard settings as custom shortcuts. Check for clashes with existing shortcuts first.
 
-On Hyprland and COSMIC, check for clashes with your existing binds first. Settings › Shortcuts in the app has the lines for every action.
+On Hyprland and COSMIC, check for clashes with your existing binds first. Hyprland's default config uses Super+Shift+S to move a window to the special workspace: remove that bind, or give Pinakin's area screenshot other keys. Settings › Shortcuts in the app has the lines for every action.
 
 ### Portal backends
 

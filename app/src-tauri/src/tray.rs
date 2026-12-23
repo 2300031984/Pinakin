@@ -3,6 +3,7 @@
 
 use std::sync::Mutex;
 
+use pinakin_app::select::Mode;
 use pinakin_app::status::{StatusView, TrayState};
 use pinakin_daemon::protocol::{PrivateArgs, RecordArgs, Request, ScreenshotArgs, StopArgs};
 use tauri::image::Image;
@@ -36,7 +37,9 @@ fn icon_for(state: TrayState) -> &'static [u8] {
 pub fn create(app: &AppHandle) -> tauri::Result<Tray> {
     let none = None::<&str>;
     let status = MenuItem::with_id(app, "status", "Connecting to the daemon…", false, none)?;
-    let shot = MenuItem::with_id(app, "shot", "Take screenshot", true, none)?;
+    let select = MenuItem::with_id(app, "select", "Screenshot of an area…", true, none)?;
+    let shot = MenuItem::with_id(app, "shot", "Screenshot of the whole screen", true, none)?;
+    let select_record = MenuItem::with_id(app, "select_record", "Record an area…", true, none)?;
     let record = MenuItem::with_id(app, "record", "Start recording", true, none)?;
     let private = CheckMenuItem::with_id(app, "private", "Private mode", true, false, none)?;
     let open = MenuItem::with_id(app, "open", "Open Pinakin", true, none)?;
@@ -46,7 +49,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<Tray> {
         &[
             &status,
             &PredefinedMenuItem::separator(app)?,
+            &select,
             &shot,
+            &select_record,
             &record,
             &private,
             &PredefinedMenuItem::separator(app)?,
@@ -88,6 +93,17 @@ impl Tray {
 
 fn on_menu(app: &AppHandle, event: MenuEvent) {
     let request = match event.id().as_ref() {
+        id @ ("select" | "select_record") => {
+            let mode = if id == "select" { Mode::Shot } else { Mode::Record };
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = commands::select_open(&app, mode).await {
+                    tracing::warn!(code = %e.code, "tray selection failed: {e}");
+                    desktop::announce(&app, "Couldn't select an area", &e.message).await;
+                }
+            });
+            return;
+        }
         "shot" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
