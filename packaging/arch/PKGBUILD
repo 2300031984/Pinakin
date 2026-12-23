@@ -16,12 +16,19 @@ pkgdesc='Screenshots and screen recordings for Wayland, for you and your AI agen
 arch=('x86_64')
 url='https://github.com/youngoat911/pinakin'
 license=('MIT OR Apache-2.0')
+# The libraries the programs link, as namcap lists them, then what Pinakin
+# loads at run time, which namcap can't see.
 depends=(
-  'gcc-libs'
+  'glibc'
+  'libgcc'
   'glib2'
   'gtk3'
+  'gdk-pixbuf2'
+  'cairo'
+  'dbus'
   'webkit2gtk-4.1'
   'libsoup3'
+  'hicolor-icon-theme'
   'gstreamer'
   'gst-plugins-base-libs'  # videoconvert, videorate, GL upload and convert
   'gst-plugins-good'       # mp4mux, videocrop
