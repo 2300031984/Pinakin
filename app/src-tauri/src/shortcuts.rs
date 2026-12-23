@@ -20,13 +20,28 @@ pub struct Action {
     pub default_keys: &'static str,
 }
 
-pub const ACTIONS: [Action; 4] = [
+pub const ACTIONS: [Action; 6] = [
+    // Super+Shift+S selects an area, as on Windows (D98).
+    Action {
+        id: "select",
+        label: "Screenshot of an area",
+        program: "pinakin-app",
+        args: &["--select"],
+        default_keys: "Super+Shift+S",
+    },
     Action {
         id: "screenshot",
-        label: "Take a screenshot",
+        label: "Screenshot of the whole screen",
         program: "pinakin",
         args: &["shot"],
-        default_keys: "Super+Shift+S",
+        default_keys: "Super+Shift+A",
+    },
+    Action {
+        id: "select_record",
+        label: "Record an area",
+        program: "pinakin-app",
+        args: &["--select-record"],
+        default_keys: "Super+Alt+R",
     },
     Action {
         id: "record",
@@ -463,7 +478,9 @@ mod tests {
         assert_eq!(
             snippet(Compositor::Niri, &defaults()),
             format!("{NIRI_HEADER}\n")
-                + "binds {\n    Super+Shift+S { spawn \"pinakin\" \"shot\"; }\n    \
+                + "binds {\n    Super+Shift+S { spawn \"pinakin-app\" \"--select\"; }\n    \
+             Super+Shift+A { spawn \"pinakin\" \"shot\"; }\n    \
+             Super+Alt+R { spawn \"pinakin-app\" \"--select-record\"; }\n    \
              Super+Alt+V { spawn \"pinakin\" \"toggle\"; }\n    \
              Super+Shift+X { spawn \"pinakin\" \"private\"; }\n    \
              Super+Shift+O { spawn \"pinakin-app\" \"--toggle\"; }\n}"
@@ -473,9 +490,9 @@ mod tests {
     #[test]
     fn hyprland_binds_use_its_modifier_names() {
         let mut keys = BTreeMap::new();
-        keys.insert("screenshot".to_owned(), "ctrl+alt+Print".to_owned());
+        keys.insert("select".to_owned(), "ctrl+alt+Print".to_owned());
         let text = snippet(Compositor::Hyprland, &binds(&keys));
-        assert!(text.starts_with("bind = CTRL ALT, Print, exec, pinakin shot\n"), "{text}");
+        assert!(text.starts_with("bind = CTRL ALT, Print, exec, pinakin-app --select\n"), "{text}");
         assert!(text.ends_with("bind = SUPER SHIFT, O, exec, pinakin-app --toggle"), "{text}");
     }
 
@@ -583,7 +600,7 @@ include "pinakin.kdl"
         std::fs::write(dir.join("pinakin.kdl"), snippet(Compositor::Niri, &defaults())).unwrap();
         let found = scan_niri(&dir.join("config.kdl"));
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(found.ours.len(), 4, "{found:?}");
+        assert_eq!(found.ours.len(), ACTIONS.len(), "{found:?}");
         assert_eq!(found.ours["record"], "Super+Alt+V");
         assert!(found.taken.contains_key("super+q"));
     }

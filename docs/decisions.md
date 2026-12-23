@@ -476,6 +476,27 @@ The install test checks that the package installs with only the distro's reposit
 ### D97. Docs
 `docs/install.md` (packages, encoders per distro, how the daemon starts, autostart), `docs/compositors.md` (portals and binds), `docs/mcp.md` (connecting agents, tools, the errors agents see) and `docs/privacy.md`. The privacy page says, as the brief asks, that approval is a guardrail and not a security boundary: client names are self-reported, and a program running as the user can call the CLI or edit the config. It states exactly what `agent_approval = "never"` does: it never prompts and never reads or writes `approvals.json`, so any agent that passes the scope rule can capture; private mode, the scope rule and the audit log still apply. It also says that private mode resets to the config value when the daemon restarts. `docs/release-checklist.md` has one table per distro and compositor.
 
+## After M7
+
+### D98. Drag-to-select, like the Snipping Tool (overrides review.md section 10)
+Section 10 of review.md put a "selection overlay for drag-to-select regions" out of v1, which took coordinates instead. The user asked for it on 2026-12-23 ("capture should select by the user with crop like we have screenshot in windows"), so it is in, on its own branch and pull request after M7.
+
+How it works:
+
+1. `pinakin-app --select` (or the tray, or Home's Select area) hides the main window if it is open, then has the daemon take one PNG of the whole desktop into `$XDG_RUNTIME_DIR/pinakin/select/` (mode 0700). Nothing new is asked of the portal or the daemon.
+2. A full-screen, always-on-top overlay opens on the focused monitor. It shows that monitor's part of the frozen picture under a dark veil. The user drags a rectangle, which shows its size; releasing it confirms. A click without a drag does nothing; Esc or a right click cancels; Enter or Whole screen takes the monitor.
+3. For a screenshot, the frozen picture is cropped with the same code as `--region` (D21) and saved to the screenshot folder, so the image is what the screen showed when the user asked, not the overlay. It is copied to the clipboard while the overlay still has focus, since Wayland lets only a focused app set it. The overlay closes, the frozen file is removed, and the main window comes back if it was open.
+4. For a recording (`--select-record`), the overlay closes first, then the rectangle goes to `record_start` as a region (D32). The main window stays hidden while recording when there is a tray to stop it from. A recording needs at least 32×32 pixels (D59); the overlay says so and lets the user draw again.
+5. The result is a toast if the window is open, or a desktop notification if not.
+
+The overlay covers one monitor: a selection can't span two, which matches regions in recordings (D32). Rounding is outwards to whole logical pixels, clamped to the monitor.
+
+Home's Region card, with its four number fields, is replaced by an Area card with Select area and Record area; the CLI and MCP keep `--region` and `region` for exact coordinates. The tray gains "Screenshot of an area…" and "Record an area…".
+
+The default keys change to match Windows: Super+Shift+S selects an area, the old whole-screen shot moves to Super+Shift+A, and Super+Alt+R records an area. niri's default config uses none of them. A config that already binds Super+Shift+S to `pinakin shot` keeps working; Settings › Shortcuts shows the new select bind as clashing with it.
+
+Checked by unit tests of the geometry (which monitor, the visible part of the frozen image, rounding, clamping, the 32-pixel minimum). On Fedora 44 with niri, one 1920×1080 monitor at scale 1, 2026-12-23, with a debug build: the overlay opened full screen with the frozen picture laid out exactly; a drag with the mouse saved a 66×187 crop and closed the overlay; in record mode, a drag started a recording of that region (0,0 1919×1079), which played back. Esc, Enter, the buttons, the 32-pixel message and mixed scales were not run on screen; see S14 to S16 in the release checklist.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -497,6 +518,7 @@ The install test checks that the package installs with only the distro's reposit
 - **O18. COSMIC is unverified for autostart and the systemd environment.** Whether cosmic-session runs XDG autostart entries, and whether it imports `WAYLAND_DISPLAY` into systemd's user environment, is not checked. Without it, the daemon falls back to the detached start (D90) and the tray switch does nothing until the user adds the app to COSMIC's startup applications.
 - **O19. Leap 16.0's niri is 0.1.9, and it has no Hyprland or COSMIC.** The package installs and runs there, but nothing about those compositors on Leap is tested.
 - **O20. Hyprland is not in Fedora's repositories.** Users get it from a COPR; Pinakin's packages don't depend on any compositor, so this only affects the release checklist.
+- **O21. Drag-to-select (D98) is checked on one monitor at scale 1 only.** Two monitors, mixed scales (O3), Hyprland and COSMIC are unchecked, as are Esc, Enter and the buttons on screen. See S14 to S16 in the release checklist.
 - **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
 
 ## Manual M3 check

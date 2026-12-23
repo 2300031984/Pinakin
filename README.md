@@ -6,7 +6,7 @@ A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI age
 
 ## Features (planned for v1)
 
-- Screenshots of the full screen, a display, or a region
+- Screenshots of the full screen, a display, or an area you drag out on the screen, like the Snipping Tool
 - Screen recording to MP4 (H.264) with hardware encoding when available
 - Agent control over MCP, with private mode, approval, scoped captures, and an audit log
 - Desktop UI (Tauri 2) for captures, gallery, agent activity, and settings
@@ -91,10 +91,12 @@ pinakin status      # show daemon and recording state
 pinakin-app            # open the window (a second run shows the open one)
 pinakin-app --toggle   # show or hide the window, for a keybind
 pinakin-app --hidden   # start in the tray, for autostart
+pinakin-app --select   # drag out an area of the screen and save it (Super+Shift+S)
+pinakin-app --select-record  # drag out an area and record it
 ```
 
 The window has four pages:
-- **Home:** take a screenshot, a region or a recording, switch private mode, and see what is being captured and for whom.
+- **Home:** take a screenshot, select an area or record, switch private mode, and see what is being captured and for whom.
 - **Gallery:** your captures with thumbnails. Filter them by kind and by source (you or an agent), and open, copy, show in the folder or delete them.
 - **Agent activity:** the audit log, live.
 - **Settings:** the config file's settings. It also connects Claude Code or Codex in one click, lists the agents you approved (so you can revoke one), and shows the keybinds to paste for your compositor.
@@ -117,7 +119,8 @@ niri reloads its config as soon as you save it. Or write the binds yourself:
 
 ```kdl
 binds {
-    Mod+Shift+S { spawn "pinakin" "shot"; }
+    Mod+Shift+S { spawn "pinakin-app" "--select"; }
+    Mod+Shift+A { spawn "pinakin" "shot"; }
     Mod+Alt+V { spawn "pinakin" "toggle"; }
 }
 ```
@@ -125,7 +128,8 @@ binds {
 **Hyprland** (`~/.config/hypr/hyprland.conf`):
 
 ```
-bind = $mainMod SHIFT, S, exec, pinakin shot
+bind = $mainMod SHIFT, S, exec, pinakin-app --select
+bind = $mainMod SHIFT, A, exec, pinakin shot
 bind = $mainMod ALT, V, exec, pinakin toggle
 ```
 

@@ -22,7 +22,9 @@ The default keys are the same everywhere:
 
 | Action | Keys | Command |
 | --- | --- | --- |
-| Take a screenshot | Super+Shift+S | `pinakin shot` |
+| Screenshot of an area (drag to select) | Super+Shift+S | `pinakin-app --select` |
+| Screenshot of the whole screen | Super+Shift+A | `pinakin shot` |
+| Record an area (drag to select) | Super+Alt+R | `pinakin-app --select-record` |
 | Start or stop recording | Super+Alt+V | `pinakin toggle` |
 | Switch private mode | Super+Shift+X | `pinakin private` |
 | Show or hide the Pinakin window | Super+Shift+O | `pinakin-app --toggle` |

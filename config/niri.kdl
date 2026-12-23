@@ -5,10 +5,14 @@
 //
 // niri reloads its config when you save it. Settings › Shortcuts in the app
 // writes the same file, and shows which keys your config already uses.
-// Super+Shift+R is left alone: niri's default config uses it.
+// Super+Shift+S drags out an area to save, as on Windows; Super+Shift+A
+// saves every screen. Super+Shift+R is left alone: niri's default config
+// uses it.
 
 binds {
-    Super+Shift+S { spawn "pinakin" "shot"; }
+    Super+Shift+S { spawn "pinakin-app" "--select"; }
+    Super+Shift+A { spawn "pinakin" "shot"; }
+    Super+Alt+R { spawn "pinakin-app" "--select-record"; }
     Super+Alt+V { spawn "pinakin" "toggle"; }
     Super+Shift+X { spawn "pinakin" "private"; }
     Super+Shift+O { spawn "pinakin-app" "--toggle"; }
