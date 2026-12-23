@@ -464,9 +464,9 @@ All of them also need `xdg-desktop-portal`. The portal backend isn't a dependenc
 ### D95. Packages are built and install-tested in clean containers
 `packaging/build-package.sh rpm|arch|deb OUTDIR` builds a package as root in a clean container of the target distro, from a copy of the source without `target/`. `packaging/test-install.sh PACKAGE` installs it in another clean container, checks it and removes it. `.github/workflows/packages.yml` runs both with docker on every pull request; the same commands work locally with podman.
 
-- **rpm** builds on Fedora 44, openSUSE Tumbleweed and openSUSE Leap 16.0, from one spec with `%if 0%{?suse_version}` blocks. Each rpm installs only on the distro it was built on.
-- **Arch** builds with `makepkg -s` as an unprivileged user. The PKGBUILD's source is the GitHub release tarball with `sha256sums=('SKIP')`; CI puts a tarball of the current source under that name, so makepkg doesn't download it. The real checksum goes in at release.
-- **deb** builds once, on Ubuntu 24.04, the oldest supported release, so its glibc and library versions are the lowest. It is tested on Debian 13 and Ubuntu 24.04 and 26.04. Debian 13 has Rust 1.85 and Ubuntu 24.04 has 1.75, both older than the app's 1.92, so the build installs Rust with rustup when the distro's is too old.
+- **rpm** builds on Fedora 44, openSUSE Tumbleweed and openSUSE Leap 16.0, from one spec with `%if 0%{?suse_version}` blocks. Each rpm installs only on the distro it was built on. *Since D102, also on Fedora 45, and each rpm's name says which release it is for.*
+- **Arch** builds with `makepkg -s` as an unprivileged user. The PKGBUILD's source is the GitHub release tarball with `sha256sums=('SKIP')`; CI puts a tarball of the current source under that name, so makepkg doesn't download it. The real checksum goes in at release. *Since D104, the source is the tarball the release attaches, and the PKGBUILD that CI builds from has its real sum.*
+- **deb** builds once, on Ubuntu 24.04, the oldest supported release, so its glibc and library versions are the lowest. It is tested on Debian 13 and Ubuntu 24.04 and 26.04. Debian 13 has Rust 1.85 and Ubuntu 24.04 has 1.75, both older than the app's 1.92, so the build installs Rust with rustup when the distro's is too old. *Replaced by D102: a .deb is built on each release.*
 
 The install test checks that the package installs with only the distro's repositories, that `pinakin --version` and `pinakin-app --version` run, that `ldd` finds every library, that the tray library is present, that the files from D93 are there, that every GStreamer element Pinakin creates exists, that a software H.264 encoder encodes a test pattern to MP4 and that the file decodes again, and that removing the package removes the files. The test pattern is NV12, as the recorder hands every encoder: with no format, Arch's x264, built for 10-bit, picked High 4:4:4 10-bit, which only `gst-libav` decodes. Pinakin's own output, High profile 4:2:0 8-bit from x264 and Constrained Baseline from OpenH264, decodes on Arch with `openh264dec` from `gst-plugins-bad`, so `gst-libav` stays optional there. It cannot check screen capture: a container has no compositor, portal or screen. Capture is never reported as tested from a container.
 
@@ -533,6 +533,86 @@ A `pinakin.kdl` written before this keeps the old keys until it is saved again. 
 
 On Fedora 44 with niri, with one 1920×1080 monitor at scale 1, on 2026-12-23, a debug build of the first version was tried with a real mouse. In that version the app cropped the frame itself. The overlay opened full screen with the frame laid out exactly, a drag saved a 66×187 crop, and a record-mode drag recorded its region. The daemon-owned version then ran on the same machine, as a debug build against a daemon with its own runtime, config and state folders. Freezing left the frame in the daemon's `frozen` folder (folder 0700, file 0600), the portal's screenshot folder kept its file count, and the overlay showed the 1920×1080 frame. Esc, sent as a key event through the WebKit inspector, removed the frame and saved nothing; the audit log has `select_discard` with `saved: false`. A real mouse drag on the overlay drew the area x 609.85, y 116.52, 775.08×599.71, which saved a 775×599 PNG (edges 610 to 1385 and 117 to 716, as rounding each edge gives). It removed the frame and was logged as `select_save` with the display, the area and the path. Enter, the right click, the buttons, the size messages, record mode, two monitors and fractional scales have not run on screen in this version; see S14 to S16 in the release checklist.
 
+## Releases (asked for on 2026-12-23)
+
+### D100. A tag makes a draft release; started by hand, the workflow is a dry run
+`.github/workflows/release.yml` runs on tags matching `v*`. Its jobs, in order:
+
+1. `version` runs `packaging/check-version.sh` with the tag (D101).
+2. `ci` and `packages` call `ci.yml` and `packages.yml`, which gained a `workflow_call` trigger, so a release runs exactly the checks a pull request runs: formatting, clippy, every test, and every package build and install test.
+3. `assemble` runs only if all of those pass. It collects the files from the run's artifacts, checks them, writes `SHA256SUMS` and the notes (`packaging/release/assemble.sh`; D102, D105, D106), and keeps them as the artifact `release-vVERSION`.
+4. `attest` makes a build attestation for every file (D105).
+5. `release` uploads the files to a new **draft** release with `gh release create --draft --verify-tag`. A person reviews and publishes it (`docs/releasing.md`).
+
+**Permissions.** The workflow's default is none (`permissions: {}`). `version`, `ci`, `packages` and `assemble` get `contents: read`. `attest` gets `id-token: write` and `attestations: write`, as `actions/attest` documents; its README also lists `artifact-metadata: write`, but that is for storage records, which it makes only when pushing to a container registry, so it isn't asked for. `release` gets `contents: write`; it is the only job that can write to the repository.
+
+**It never changes a release.** If a release exists for the tag, draft or published, the `release` job stops with an error instead of editing it; a stale draft is deleted by hand (`gh release delete TAG --yes`, which keeps the tag). After uploading, it compares the asset names GitHub kept with the files, since GitHub renames names it doesn't accept and the notes link to the files by name.
+
+**A dry run.** Started from the Actions tab or with `gh workflow run release.yml` (`workflow_dispatch`), the workflow runs the same checks and builds and keeps the files as an artifact, but skips `attest` and `release`. An optional `tag` input also checks the versions against a tag. Attestations are left out because the public Sigstore instance records each signing certificate in a public transparency log, and a dry-run build is not a release.
+
+**Concurrency.** `ci.yml` and `packages.yml` put `github.workflow` in their concurrency group. In a called workflow that is the caller's name (GitHub documents that the `github` context belongs to the caller), so a release run never cancels a run of the same workflow on `main`, or the other way round. Release runs never cancel each other.
+
+### D101. One version, checked in every file
+`packaging/check-version.sh [TAG]` reads the version from `[workspace.package]` in `Cargo.toml` and checks that these agree with it: `app/src-tauri/tauri.conf.json`, the five `pinakin-*` entries in `Cargo.lock`, the spec's `Version` and newest `%changelog` entry, and the PKGBUILD's `pkgver`. It also checks that the spec's `Release`, its newest `%changelog` release and the PKGBUILD's `pkgrel` agree, since the .deb's revision is taken from the spec (D103). Given a tag, the tag must be `v` followed by the version. The release workflow runs it first, and `docs/releasing.md` lists the files to change.
+
+### D102. One tarball, and one package per distro release, named for it
+**The source tarball.** `packaging/make-source.sh` makes `pinakin-VERSION.tar.gz` with `git archive HEAD | gzip -9n`, so the same commit always gives the same bytes (two runs on 653b65a gave the same sha256). Every package in CI and in a release is built from it: `build-package.sh KIND OUTDIR SOURCEDIR` unpacks it and builds there, and the rpm's spec comes from inside it. So the release's tarball is exactly what the packages were built from. Without a SOURCEDIR, `build-package.sh` tars the working tree instead, for local builds with uncommitted changes.
+
+**The releases.** One package per release, each built in a clean container of that release and install-tested in another (`packages.yml`, one job each):
+
+| Release | Image | File (0.1.0) |
+| --- | --- | --- |
+| Fedora 44 | `fedora:44` | `pinakin-0.1.0-1.fc44.x86_64.rpm` |
+| Fedora 45 | `fedora:45` | `pinakin-0.1.0-1.fc45.x86_64.rpm` |
+| openSUSE Tumbleweed | `opensuse/tumbleweed` | `pinakin-0.1.0-1.suse.tw.x86_64.rpm` |
+| openSUSE Leap 16.0 | `opensuse/leap:16.0` | `pinakin-0.1.0-1.suse.lp160.x86_64.rpm` |
+| Arch Linux | `archlinux:latest` | `pinakin-0.1.0-1-x86_64.archlinux.pkg.tar.zst` |
+| Debian 13 | `debian:trixie` | `pinakin_0.1.0-1+deb13_amd64.deb` |
+| Ubuntu 24.04 | `ubuntu:24.04` | `pinakin_0.1.0-1+ubuntu24.04_amd64.deb` |
+| Ubuntu 26.04 | `ubuntu:26.04` | `pinakin_0.1.0-1+ubuntu26.04_amd64.deb` |
+
+Fedora gets every release Bodhi listed as current on 2026-12-23: 44 (end of life 2027-06-02) and 45 (2027-12-08). 43 had reached its end of life, and 46 was pending. The list is kept by hand, in `packages.yml`, `assemble.sh` and `docs/install.md`; `docs/releasing.md` says to check Bodhi before each release.
+
+**rpm names.** openSUSE leaves `%dist` empty, so the Tumbleweed and Leap rpms were both `pinakin-0.1.0-1.x86_64.rpm`. When `%dist` is empty on openSUSE, the spec now sets it from `/etc/os-release` to the tags mock gives its openSUSE chroots: `.suse.tw` for Tumbleweed (mock adds the snapshot's date, left out here so that a name doesn't change between rebuilds) and `.suse.lp160` for Leap 16.0. Inside COPR, mock's own `%dist` applies. `rpmspec` in each image gave the four names above.
+
+**One .deb per release.** Each is built on its release, against its own libraries, with the version `0.1.0-1+deb13`, `0.1.0-1+ubuntu24.04` or `0.1.0-1+ubuntu26.04`, from `/etc/os-release`. This replaces D95's single .deb built on Ubuntu 24.04: one file can't name three releases. Ubuntu 26.04 has Rust 1.93 and builds with it; Debian 13 and Ubuntu 24.04 still use rustup (D95).
+
+**Arch.** makepkg names the package `pinakin-0.1.0-1-x86_64.pkg.tar.zst`, which doesn't say Arch, so the copy in the release is renamed `…-x86_64.archlinux.pkg.tar.zst`. pacman reads the package, not its file name: a test package renamed this way installed with `pacman -U ./FILE`. pacman can't install it from a link, though: given a URL, it also fetches `FILE.sig`, and fails when there is none (checked against a local web server). So the notes download it first.
+
+**Safe names.** File names may use only letters, digits and `. _ + -`; `assemble.sh` refuses anything else, and two files with one name. GitHub's REST API docs say it renames asset names with "special characters"; softprops/action-gh-release#446 lists the characters it keeps as letters, digits and `@ - _ + .`. The Debian names use `+`. If GitHub renamed it after all, the `release` job's check (D100) fails before anything is published.
+
+### D103. The .deb passes lintian (closes O16)
+lintian 2.122 on Debian 13 found 4 errors in the .deb that `main` built (the Packages run on 653b65a):
+
+| Error | Fix |
+| --- | --- |
+| `malformed-contact`: the Maintainer field held a URL | The Maintainer is Ankit Kumar, with the user's git commit email, as asked on 2026-12-23 (`packaging/deb/build-deb.sh`) |
+| `no-changelog`: no `changelog.Debian.gz` | `build-deb.sh` writes one entry, dated from `Cargo.toml`'s time in the tarball (the commit's time), with the release's codename |
+| `unstripped-binary-or-object`, for both programs | `strip --remove-section=.comment --remove-section=.note --strip-unneeded`, as `dh_strip` does |
+
+It also adds `DEBIAN/md5sums` (lintian's `no-md5sums-control-file`, an info tag). The new Debian 13 .deb has no errors. What remains: `no-manual-page` warnings for both programs, and `hardening-no-fortify-functions` notes, which are expected for Rust programs, since they don't use glibc's fortified functions. Each .deb build now runs `lintian --fail-on error` with its own release's lintian, and each Arch build runs namcap and fails on any `E:` line.
+
+### D104. The PKGBUILD downloads the release's own tarball (closes O17)
+The PKGBUILD's source is `$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz`, the tarball from D102, not GitHub's generated archive. The repository's copy can't hold the sum, since the tarball contains that file and is made after the tag, so that copy keeps `SKIP`. `make-source.sh` writes a PKGBUILD with the tarball's real sha256 next to the tarball. CI builds the Arch package from that copy, so makepkg checks the sum; the release attaches it; and the AUR gets it (D109). The `# Maintainer:` line spells the email out with "at" and "dot", as the AUR submission guidelines ask.
+
+### D105. SHA256SUMS and build attestations, but no signing key yet
+`SHA256SUMS` lists the sha256 of every other file. `actions/attest@v4` makes a signed SLSA build provenance attestation for every file, `SHA256SUMS` included. Anyone can check that a file came from this repository's release workflow at the tagged commit: `gh attestation verify FILE --repo youngoat911/pinakin --signer-workflow youngoat911/pinakin/.github/workflows/release.yml`. The packages themselves are still not signed with an OpenPGP key, so O15 stays open for that.
+
+### D106. Release notes come from a template
+`packaging/release/notes.md` holds the notes, with `@VERSION@` and `@INSTALL@`. `assemble.sh` fills in the install commands from the real file names, one per release: `dnf install URL`, `zypper install --allow-unsigned-rpm URL`, `curl -LO URL && pacman -U ./FILE` (D102), and `wget URL && apt install ./FILE`, since apt takes no URLs. wget is in Debian's and Ubuntu's standard installs (priority `standard`, and `ubuntu-standard` depends on it), while curl is optional there; pacman depends on curl. The notes also say what Pinakin does, how to check a download (D105), and the known limits, naming Hyprland and COSMIC as untested. "Changes in this release" and "Known limits" are updated by hand for each release (`docs/releasing.md`).
+
+### D107. README, install docs and the Settings strings (closes O23)
+The README's status line no longer says M7 is in review. Installation starts with the packages, then the install script, then building by hand. The `curl … | bash` line no longer waits for the repository to be public, since it is. `docs/install.md` lists each release's file. Two strings in `app/ui/js/pages/settings.js` change, the only UI file touched while the UI is being reworked: the `hyprland_conf` chip reads "Hyprland 0.56 or older", and the "Start in the tray" caption points to `hl.on("hyprland.start", …)` in `hyprland.lua`, with `exec-once` for 0.56 and older.
+
+### D108. COPR: prepared, not set up
+COPR can build the same spec for Fedora and openSUSE and serve the rpms as a signed repository that updates with the system. `.copr/Makefile` implements COPR's "make srpm" method, which runs as root in a Fedora chroot with network. It calls `packaging/rpm/make-srpm.sh`, which makes the tarball, runs `cargo vendor --locked` into a second tarball, and builds a source rpm with the spec's `vendored` switch on. The builds themselves then need no network: a COPR project has none unless it is created with `--enable-net on` (copr-cli's default is `off`). The crates come to 509 folders: 768 MB unpacked, 57 MB as `.tar.xz`. The chroots are `fedora-44-x86_64`, `fedora-45-x86_64`, `opensuse-tumbleweed-x86_64` and `opensuse-leap-16.0-x86_64`, all offered by COPR on 2026-12-23. The steps that need an account are in `docs/releasing.md`.
+
+### D109. The AUR: prepared, not submitted
+The AUR has no `pinakin`, `pinakin-bin` or `pinakin-git`, and Arch's repositories have no `pinakin` (checked 2026-12-23). The package builds a fixed version from source, so its name has no suffix, as the AUR submission guidelines say. `packaging/aur/prepare.sh VERSION OUTDIR` downloads the release's PKGBUILD (D104), writes `.SRCINFO` with `makepkg --printsrcinfo` (in an Arch container when not on Arch, since makepkg won't run as root), adds `LICENSE`, and runs namcap. `LICENSE` is 0BSD, which the guidelines encourage for an AUR repository's files, with the text from Arch's devtools. The steps that need an account are in `docs/releasing.md`.
+
+### D110. A signed apt repository: proposed, not built
+`docs/apt-repository.md` proposes one suite per Debian and Ubuntu release, made with reprepro, signed with a key used only for it, hosted as static files, and added by users as a deb822 `.sources` file whose `Signed-By` points into `/etc/apt/keyrings/`. All three releases package reprepro and have `/etc/apt/keyrings`. Nothing is built.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -548,16 +628,17 @@ On Fedora 44 with niri, with one 1920×1080 monitor at scale 1, on 2026-12-23, a
 - **O11. M5's approval prompt is not yet checked on a real notification server.** The tests use a mock. The build machine runs noctalia, which reports action buttons. See "Manual M5 check" below.
 - **O12.** *Closed by D91.* Checked by unit tests of the order (hide, wait, capture, show, also on errors). Not yet checked on a real screen: see S7 in the release checklist.
 - **O13. M6 is checked on niri only.** Since D79–D85, recording, the dropdowns, shortcut detection and the Settings pages were checked again in the installed release build on Fedora 44 with niri 26.04. Hyprland and COSMIC still need the "Manual M6 check" below. The recording state of the tray was checked by a unit test, not on screen, to avoid recording the build machine's screen.
-- **O15. The packages are not signed, and there is no repository.** CI builds them as artifacts only. Signing and a repository (COPR, the AUR, an apt repo or OBS) are for a release after M7.
-- **O16. The .deb's Maintainer field is a placeholder.** It reads "Pinakin contributors <https://github.com/youngoat911/pinakin/issues>", which is not an email address. Lintian would complain; dpkg accepts it. Set a real address before publishing.
-- **O17. The PKGBUILD skips its checksum.** `sha256sums=('SKIP')` is fine for a tarball CI makes from the checkout. A release tarball needs a real sum before it goes to the AUR.
+- **O15. The packages are not signed, and there is no repository.** *Partly addressed:* releases have `SHA256SUMS` and build attestations (D105), and the AUR and COPR are prepared (D108, D109). The packages themselves are still unsigned, and the apt repository is only a proposal (D110).
+- **O16.** *Closed by D103.*
+- **O17.** *Closed by D104.*
 - **O18. COSMIC is unverified for autostart and the systemd environment.** Whether cosmic-session runs XDG autostart entries, and whether it imports `WAYLAND_DISPLAY` into systemd's user environment, is not checked. Without it, the daemon falls back to the detached start (D90) and the tray switch does nothing until the user adds the app to COSMIC's startup applications.
 - **O19. Leap 16.0's niri is 0.1.9, and it has no Hyprland or COSMIC.** The package installs and runs there, but nothing about those compositors on Leap is tested.
 - **O20. Hyprland is not in Fedora's repositories.** Users get it from a COPR; Pinakin's packages don't depend on any compositor, so this only affects the release checklist.
 - **O21. Drag-to-select (D98) is barely checked on screen.** Only niri ran it, on one monitor at scale 1: the first version with a drag and a recording, the daemon-owned one with Esc and a drag (D98). Two monitors, fractional scales, the refusal on mixed scales (O3), Hyprland and COSMIC are unchecked, as are Enter, the right click, the buttons, the size messages and record mode in the daemon-owned version. See S14 to S16 in the release checklist.
 - **O22. The overlay is a normal full-screen window, not a layer-shell surface.** A compositor may animate it, or show it on the wrong monitor, if the focused output isn't the one the pointer is on. It's always on top only as far as the compositor honours that for a fullscreen toplevel.
 - **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
-- **O23. Two strings in Settings are out of date since D99.** The second Hyprland chip in Shortcuts reads `hyprland_conf`; it should say "Hyprland 0.56 or older". The caption under "Start in the tray" says to add `exec-once = pinakin-app --hidden` to hyprland.conf, which Hyprland 0.57 no longer reads; it should point to `hl.on("hyprland.start", …)` in hyprland.lua, as docs/compositors.md does. Both are in `app/ui/js/pages/settings.js` and were left for the UI rework.
+- **O23.** *Closed by D107.*
+- **O24. The release workflow hasn't run on a tag.** Dry runs cover everything up to the release files (D100), but the `attest` and `release` jobs run only on a tag, so they first run on the first real one. Check the draft before publishing it (`docs/releasing.md`).
 
 ## Manual M3 check
 

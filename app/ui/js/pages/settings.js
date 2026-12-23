@@ -116,7 +116,7 @@ export function mount(root, params) {
       sectionHead('Startup'),
       h('div', { class: 'card' },
         setting('Start in the tray when you log in',
-          'Adds Pinakin to your desktop\'s autostart (~/.config/autostart), which niri runs. On Hyprland, add exec-once = pinakin-app --hidden to hyprland.conf instead.',
+          'Adds Pinakin to your desktop\'s autostart (~/.config/autostart), which niri runs. Hyprland doesn\'t: run pinakin-app --hidden from hl.on("hyprland.start", …) in hyprland.lua instead, or exec-once in hyprland.conf on 0.56 and older.',
           autostartHost)),
       h('p', { class: 'foot' }, icon('check'),
         h('span', {}, 'Changes are saved to ', configPath, ' at once. The daemon reads it on every request. '),
@@ -315,10 +315,11 @@ export function mount(root, params) {
 
   // ---------- Shortcuts ----------
 
-  const NAMES = { niri: 'niri', hyprland: 'Hyprland', cosmic: 'COSMIC', gnome: 'GNOME' };
+  const NAMES = { niri: 'niri', hyprland: 'Hyprland', hyprland_conf: 'Hyprland 0.56 or older', cosmic: 'COSMIC', gnome: 'GNOME' };
   const NOTES = {
     niri: 'Or save it as pinakin.kdl beside config.kdl, and add include "pinakin.kdl" to config.kdl. niri reloads its config when you save it.',
     hyprland: 'Hyprland reloads its config when you save it.',
+    hyprland_conf: 'Hyprland reloads its config when you save it.',
     cosmic: 'COSMIC keeps shortcuts in its settings, so add them there.',
     gnome: 'GNOME keeps shortcuts in its settings. Check for existing shortcut conflicts before adding them.',
   };

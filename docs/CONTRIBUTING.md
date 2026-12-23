@@ -37,15 +37,17 @@ CI runs `cargo fmt --all --check`, the clippy line above and `cargo test --works
 
 ### Packages
 
-CI also builds the Fedora/openSUSE rpm, the Arch package and the .deb, and installs each one in clean containers. You can run the same scripts with podman (or docker):
+CI also makes the source tarball, builds every package from it (an rpm for each Fedora and openSUSE release, the Arch package, and a .deb for each Debian and Ubuntu release), and installs each one in a clean container of the release it is for. You can run the same scripts with podman (or docker). Without a third argument, `build-package.sh` builds from your working tree, uncommitted changes included:
 
 ```sh
 mkdir -p dist
-podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src fedora:44 packaging/build-package.sh rpm /out
+podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src fedora:45 packaging/build-package.sh rpm /out
 podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src archlinux:latest packaging/build-package.sh arch /out
-podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src ubuntu:24.04 packaging/build-package.sh deb /out
-podman run --rm -v "$PWD":/src:ro,z -w /src debian:trixie packaging/test-install.sh dist/pinakin_0.1.0-1_amd64.deb
+podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src debian:trixie packaging/build-package.sh deb /out
+podman run --rm -v "$PWD":/src:ro,z -w /src debian:trixie packaging/test-install.sh dist/pinakin_0.1.0-1+deb13_amd64.deb
 ```
+
+To build from the tarball of the last commit, as CI does, run `packaging/make-source.sh dist/source` first and add `/out/source` to each build command. The .deb build fails if lintian finds an error, and the Arch build if namcap does. Releases are made by a workflow: see [releasing.md](releasing.md).
 
 The install test can't check screen capture: a container has no compositor. Capture is checked by hand, with [release-checklist.md](release-checklist.md).
 

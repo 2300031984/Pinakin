@@ -2,7 +2,7 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestones M1 to M6 are merged to `main`. M7 (packages, systemd unit, docs) is in review. It has been used day to day only on Fedora 44 with niri; see [docs/release-checklist.md](docs/release-checklist.md) for what has been checked where.
+> **Status:** 0.1.0, the first release. Pinakin has been used day to day only on Fedora 44 with niri. Capture on Hyprland and COSMIC is untested, and GNOME has had one short check. See [docs/release-checklist.md](docs/release-checklist.md) for what has been checked where.
 
 ## Features (planned for v1)
 
@@ -49,18 +49,28 @@ Package names differ by distro. Search your package manager if a name doesn't ma
 
 ## Installation
 
-Packages for Fedora, openSUSE, Arch and Debian/Ubuntu are built by CI but not yet published. [docs/install.md](docs/install.md) covers installing them, the video encoders each distro offers, and how the daemon starts. Until a release, the install script builds Pinakin from source.
+### From a package
 
-One command installs everything: the system packages (it asks for your password), Rust if needed, then `pinakin`, the `pinakin-app` window, a menu entry and the daemon's systemd user unit in `~/.local`. It works on Arch, Fedora, Debian/Ubuntu and openSUSE.
+Each [release](https://github.com/youngoat911/pinakin/releases) has a package for Fedora 44 and 45, openSUSE Tumbleweed and Leap 16.0, Arch, Debian 13, and Ubuntu 24.04 and 26.04, for x86_64. The release notes give one install command per distro. On Fedora 45, for example:
 
 ```sh
-git clone https://github.com/youngoat911/pinakin.git && cd pinakin && ./packaging/install.sh
+sudo dnf install https://github.com/youngoat911/pinakin/releases/download/v0.1.0/pinakin-0.1.0-1.fc45.x86_64.rpm
 ```
 
-Once the repository is public, this does the same without cloning first:
+The packages use your distro's GStreamer and encoders, and install the menu entry and the daemon's systemd user unit. They aren't signed or in a repository yet, so they don't update with your system; the release notes show how to check a download against `SHA256SUMS` and its build attestation. [docs/install.md](docs/install.md) has the command for every distro, the video encoders each distro offers, and how the daemon starts. Then install the portal backend for your compositor (see [Requirements](#requirements)).
+
+### From source
+
+The install script builds Pinakin from source and installs everything: the system packages (it asks for your password), Rust if needed, then `pinakin`, the `pinakin-app` window, a menu entry and the daemon's systemd user unit in `~/.local`. It works on Arch, Fedora, Debian/Ubuntu and openSUSE.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/youngoat911/pinakin/main/packaging/install.sh | bash
+```
+
+Or from a clone:
+
+```sh
+git clone https://github.com/youngoat911/pinakin.git && cd pinakin && ./packaging/install.sh
 ```
 
 Options:
@@ -266,8 +276,8 @@ pinakin/
 │   └── cli/       # command-line entry point
 ├── app/           # Tauri UI: src-tauri/ (Rust) and ui/ (HTML, CSS, JS)
 ├── config/        # example compositor binds and portals config
-├── packaging/     # install.sh, the rpm spec, PKGBUILD, .deb builder, systemd unit
-└── docs/          # install, compositors, MCP, privacy, decisions, release checklist
+├── packaging/     # install.sh, the rpm spec, PKGBUILD, .deb builder, systemd unit, release scripts
+└── docs/          # install, compositors, MCP, privacy, decisions, releasing, release checklist
 ```
 
 ## Roadmap
@@ -278,7 +288,8 @@ pinakin/
 - [x] M4: MCP server (merged to `main`)
 - [x] M5: consent, privacy, audit (merged to `main`)
 - [x] M6: UI (merged to `main`)
-- [ ] M7: packaging and docs (in review)
+- [x] M7: packaging and docs (merged to `main`)
+- [ ] 0.1.0: the first release, built by the release workflow ([docs/releasing.md](docs/releasing.md))
 
 ## Contributing
 

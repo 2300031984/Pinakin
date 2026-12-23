@@ -7,22 +7,46 @@ depends on your compositor (see [compositors.md](compositors.md)).
 
 ## From a package
 
-Each release has packages for Fedora, openSUSE, Arch and Debian/Ubuntu. They
-install `pinakin`, `pinakin-app`, the menu entry, the icons, a systemd user
-unit for the daemon, the example configs in `/usr/share/pinakin/examples/`,
-and the licences. They never bundle GStreamer or an encoder: those come from
-your distro.
+Each [release](https://github.com/youngoat911/pinakin/releases) has a
+package for each distro below, for x86_64, built and install-tested on
+that release. They install `pinakin`, `pinakin-app`, the menu entry, the
+icons, a systemd user unit for the daemon, the example configs in
+`/usr/share/pinakin/examples/`, and the licences. They never bundle
+GStreamer or an encoder: those come from your distro.
 
-| Distro | Install | Remove |
-| --- | --- | --- |
-| Fedora 44 | `sudo dnf install ./pinakin-0.1.0-1.fc44.x86_64.rpm` | `sudo dnf remove pinakin` |
-| openSUSE Tumbleweed, Leap 16.0 | `sudo zypper install --allow-unsigned-rpm ./pinakin-0.1.0-1.*.x86_64.rpm` | `sudo zypper remove pinakin` |
-| Arch, CachyOS, EndeavourOS | `sudo pacman -U pinakin-0.1.0-1-x86_64.pkg.tar.zst` | `sudo pacman -R pinakin` |
-| Debian 13, Ubuntu 24.04 and 26.04, Pop!_OS | `sudo apt install ./pinakin_0.1.0-1_amd64.deb` | `sudo apt purge pinakin` |
+The release notes have these commands with the full download link; the
+file names below are those of 0.1.0. Download the file first, or give dnf
+or zypper the link instead of `./FILE`. pacman needs the file: given a
+link, it also looks for a signature, which these packages don't have yet.
 
-The packages aren't signed yet, which is why openSUSE needs
-`--allow-unsigned-rpm`. Removing a package keeps your captures, your config
-(`~/.config/pinakin`) and the audit log (`~/.local/state/pinakin`).
+| Distro | Package | Install | Remove |
+| --- | --- | --- | --- |
+| Fedora 44 | `pinakin-0.1.0-1.fc44.x86_64.rpm` | `sudo dnf install ./FILE` | `sudo dnf remove pinakin` |
+| Fedora 45 | `pinakin-0.1.0-1.fc45.x86_64.rpm` | `sudo dnf install ./FILE` | `sudo dnf remove pinakin` |
+| openSUSE Tumbleweed | `pinakin-0.1.0-1.suse.tw.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./FILE` | `sudo zypper remove pinakin` |
+| openSUSE Leap 16.0 | `pinakin-0.1.0-1.suse.lp160.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./FILE` | `sudo zypper remove pinakin` |
+| Arch, CachyOS, EndeavourOS | `pinakin-0.1.0-1-x86_64.archlinux.pkg.tar.zst` | `sudo pacman -U ./FILE` | `sudo pacman -R pinakin` |
+| Debian 13 | `pinakin_0.1.0-1+deb13_amd64.deb` | `sudo apt install ./FILE` | `sudo apt purge pinakin` |
+| Ubuntu 24.04, Pop!_OS 24.04 | `pinakin_0.1.0-1+ubuntu24.04_amd64.deb` | `sudo apt install ./FILE` | `sudo apt purge pinakin` |
+| Ubuntu 26.04 | `pinakin_0.1.0-1+ubuntu26.04_amd64.deb` | `sudo apt install ./FILE` | `sudo apt purge pinakin` |
+
+Each package installs only on the release it was built for. On Arch, the
+release's `PKGBUILD` builds the same package from source with
+`makepkg -si`.
+
+The packages aren't signed with a key yet, which is why openSUSE needs
+`--allow-unsigned-rpm`, and they aren't in a repository, so they don't
+update with your system. To check a download, get `SHA256SUMS` from the same
+release, and run `sha256sum --check --ignore-missing SHA256SUMS` in the
+folder with the file. Each file also has a build attestation from GitHub,
+which shows that the release workflow built it from the tagged commit:
+
+```sh
+gh attestation verify FILE --repo youngoat911/pinakin --signer-workflow youngoat911/pinakin/.github/workflows/release.yml
+```
+
+Removing a package keeps your captures, your config (`~/.config/pinakin`)
+and the audit log (`~/.local/state/pinakin`).
 
 Then install the portal backend for your compositor if you don't have it:
 `xdg-desktop-portal-gnome` for niri, `xdg-desktop-portal-hyprland` for
