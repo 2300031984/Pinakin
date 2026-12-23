@@ -64,13 +64,14 @@ crates/mcp      MCP server and its tools
 crates/cli      the pinakin command
 app/src-tauri   the desktop app's Rust side (commands, tray, live updates)
 app/ui          the window: plain HTML, CSS and JS modules, with no npm or bundler
-docs/           decisions.md (every design choice), this guide
-packaging/      install script (distro packages come later)
+config/         example compositor binds and portal configs
+docs/           the guides, decisions.md (every design choice), releasing and the release checklist
+packaging/      install.sh, the rpm spec, PKGBUILD, .deb builder, systemd unit, release scripts
 ```
 
 Everything goes through the daemon, which owns the portal sessions and recordings. The CLI, the MCP server and the app are its clients, over a user-only Unix socket. The app reads the output folders, the audit log and `config.toml` directly, so browsing doesn't fill the audit log.
 
-[review.md](../review.md) is the build plan. [decisions.md](decisions.md) records each choice the plan left open, and why. Read the entries for the part you're changing.
+[decisions.md](decisions.md) records each design choice, and why. Read the entries for the part you're changing.
 
 ## Making a change
 

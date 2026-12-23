@@ -74,15 +74,41 @@ install for your distro. The daemon logs which encoder it picked:
 
 ## From source
 
-`packaging/install.sh` installs the build dependencies, Rust if needed, and
-builds and installs Pinakin into `~/.local`:
+`packaging/install.sh` installs the build dependencies (it asks for your
+password), Rust if needed, and builds and installs Pinakin into `~/.local`:
+`pinakin`, the `pinakin-app` window, a menu entry and the daemon's systemd
+user unit, in `~/.local/share/systemd/user/`. It works on Arch, Fedora,
+Debian/Ubuntu and openSUSE.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/youngoat911/pinakin/main/packaging/install.sh | bash
+```
+
+Or from a clone:
 
 ```sh
 git clone https://github.com/youngoat911/pinakin.git && cd pinakin && ./packaging/install.sh
 ```
 
-Run it with `--help` for the options, and `--uninstall` to remove it. It also
-installs the systemd user unit, in `~/.local/share/systemd/user/`.
+Run it with `--help` for the options, and `--uninstall` to remove it; that
+keeps your captures and config.
+
+It installs only the packages you're missing, and the portal backend for
+your compositor if it can tell which one you run. On GNOME, it selects
+`xdg-desktop-portal-gnome`. Each step shows as one line; the output of the
+package manager, git and cargo goes to `~/.local/state/pinakin/install.log`,
+and if a step fails the script prints the end of that log. It warns if
+`~/.local/bin` isn't on your `PATH`, or if no H.264 encoder is found.
+
+To build by hand instead, you need Rust 1.92 or later, GStreamer with the
+PipeWire plugin, and for the desktop app WebKitGTK 4.1, libsoup 3 and an
+AppIndicator library (on Fedora: `webkit2gtk4.1-devel libsoup3-devel
+libappindicator-gtk3-devel`). Package names differ by distro.
+
+```sh
+cargo build --release -p pinakin-cli -p pinakin-app
+install -Dm755 target/release/pinakin target/release/pinakin-app -t ~/.local/bin
+```
 
 ## The daemon
 
@@ -117,6 +143,7 @@ On COSMIC, check after your next login; if the app didn't start, add
 
 ## Next
 
+- [usage.md](usage.md): the commands, the app and the config file.
 - [compositors.md](compositors.md): portal backends and keybinds.
 - [mcp.md](mcp.md): connecting Claude Code and Codex.
 - [privacy.md](privacy.md): what agents can see, and what the controls do.
