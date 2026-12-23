@@ -78,10 +78,12 @@ done
 say "H.264 encoders (hardware ones need a GPU, so they can't work here)"
 tmp="$(mktemp -d)"
 encoded=""
+# NV12, as the recorder hands every encoder. Without a format, a 10-bit x264
+# (Arch's) picks High 4:4:4 10-bit, which only gst-libav decodes.
 for e in vah264enc vah264lpenc x264enc openh264enc; do
   if ! gst-inspect-1.0 "$e" >/dev/null 2>&1; then
     printf '  -     %s is not installed\n' "$e"
-  elif gst-launch-1.0 -q videotestsrc num-buffers=60 ! video/x-raw,width=640,height=360,framerate=30/1 \
+  elif gst-launch-1.0 -q videotestsrc num-buffers=60 ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1 \
     ! videoconvert ! "$e" ! h264parse ! mp4mux ! filesink location="$tmp/$e.mp4" >/dev/null 2>&1; then
     pass "$e encodes a test pattern to MP4"
     encoded="${encoded:-$e}"
