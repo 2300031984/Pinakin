@@ -209,7 +209,13 @@ impl fmt::Display for Area {
 /// edge goes to the nearest pixel boundary, so at scale 1.25 or 1.5 the crop
 /// is the pixels the user saw inside the rectangle, and never reaches past
 /// the display.
-pub fn area_to_pixels(display: &Rect, bounds: &Rect, area: &Area, img_w: u32, img_h: u32) -> Result<PixelRect> {
+pub fn area_to_pixels(
+    display: &Rect,
+    bounds: &Rect,
+    area: &Area,
+    img_w: u32,
+    img_h: u32,
+) -> Result<PixelRect> {
     let shown = to_pixels(&Crop { target: *display, bounds: *bounds }, img_w, img_h)?;
     let area = area
         .clamped(display.width, display.height)
@@ -217,7 +223,8 @@ pub fn area_to_pixels(display: &Rect, bounds: &Rect, area: &Area, img_w: u32, im
     let fx = f64::from(img_w) / f64::from(bounds.width);
     let fy = f64::from(img_h) / f64::from(bounds.height);
     let (ox, oy) = (f64::from(display.x - bounds.x), f64::from(display.y - bounds.y));
-    let edge = |logical: f64, f: f64, lo: u32, len: u32| ((logical * f).round().max(0.0) as u32).clamp(lo, lo + len);
+    let edge =
+        |logical: f64, f: f64, lo: u32, len: u32| ((logical * f).round().max(0.0) as u32).clamp(lo, lo + len);
     let x0 = edge(ox + area.x, fx, shown.x, shown.width);
     let y0 = edge(oy + area.y, fy, shown.y, shown.height);
     let x1 = edge(ox + area.x + area.width, fx, shown.x, shown.width);

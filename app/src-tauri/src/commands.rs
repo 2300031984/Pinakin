@@ -17,8 +17,8 @@ use pinakin_core::captures::CaptureKind;
 use pinakin_core::{Area, Capture, Config, Display, Rect};
 use pinakin_daemon::audit;
 use pinakin_daemon::protocol::{
-    ActiveRecording, Frozen, PrivateArgs, PrivateState, RecordArgs, Reply, Request, SavedRecording, ScreenshotArgs,
-    SelectDiscardArgs, SelectSaveArgs, StopArgs,
+    ActiveRecording, Frozen, PrivateArgs, PrivateState, RecordArgs, Reply, Request, SavedRecording,
+    ScreenshotArgs, SelectDiscardArgs, SelectSaveArgs, StopArgs,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -483,7 +483,8 @@ async fn freeze(app: &AppHandle, mode: Mode, restore: bool) -> Result<()> {
 /// Asks the daemon to drop a frozen frame. Failure is only logged: the
 /// daemon drops it anyway after a few minutes.
 async fn discard(app: &AppHandle, id: String) {
-    let result = app.state::<AppState>().daemon.request(Request::SelectDiscard(SelectDiscardArgs { id })).await;
+    let result =
+        app.state::<AppState>().daemon.request(Request::SelectDiscard(SelectDiscardArgs { id })).await;
     if let Err(e) = result {
         tracing::warn!(code = %e.code, "couldn't drop the frozen frame: {e}");
     }

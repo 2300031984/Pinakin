@@ -243,7 +243,9 @@ pub enum Reply {
     PrivateMode(PrivateState),
     Frozen(Frozen),
     /// `removed` is false if the frame was already gone.
-    Discarded { removed: bool },
+    Discarded {
+        removed: bool,
+    },
 }
 
 /// Private mode after a `set_private_mode`.

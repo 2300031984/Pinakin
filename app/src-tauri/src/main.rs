@@ -249,7 +249,9 @@ fn main() -> ExitCode {
             }
             // The overlay closed by the compositor, or gone with its web
             // process: drop the frozen frame (D98).
-            WindowEvent::Destroyed if window.label() == "select" => commands::overlay_gone(window.app_handle()),
+            WindowEvent::Destroyed if window.label() == "select" => {
+                commands::overlay_gone(window.app_handle())
+            }
             _ => {}
         })
         .build(tauri::generate_context!());

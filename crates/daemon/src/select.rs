@@ -10,8 +10,8 @@
 use std::fs::{self, DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use pinakin_core::geometry::{area_to_pixels, desktop_bounds};
 use pinakin_core::{Capture, Config, Display};
@@ -48,7 +48,9 @@ pub(crate) fn sweep(runtime_dir: &Path) {
     for entry in entries.flatten() {
         match fs::remove_file(entry.path()) {
             Ok(()) => tracing::info!(path = %entry.path().display(), "removed a stale frozen frame"),
-            Err(e) => tracing::warn!(path = %entry.path().display(), error = %e, "could not remove a frozen frame"),
+            Err(e) => {
+                tracing::warn!(path = %entry.path().display(), error = %e, "could not remove a frozen frame")
+            }
         }
     }
 }
@@ -150,17 +152,27 @@ pub(crate) async fn freeze(client: &Client, state: &State) -> Result<Frozen, Err
 /// Saves the area as a screenshot. A mistake in the area (too small, wrong
 /// display) keeps the frame, so the user can draw again; anything else
 /// drops it, saved or not.
-pub(crate) async fn save(args: SelectSaveArgs, client: &Client, state: &State) -> Result<Capture, ErrorReply> {
+pub(crate) async fn save(
+    args: SelectSaveArgs,
+    client: &Client,
+    state: &State,
+) -> Result<Capture, ErrorReply> {
     let frame = match state.frozen.lock().unwrap().as_ref() {
         Some(f) if f.id == args.id => f.clone(),
         _ => return Err(gone()),
     };
     let display = frame.displays.iter().find(|d| d.name == args.display).ok_or_else(|| {
-        ErrorReply::new("no_display", format!("no display named {:?} when the screen was frozen", args.display))
+        ErrorReply::new(
+            "no_display",
+            format!("no display named {:?} when the screen was frozen", args.display),
+        )
     })?;
     let d = display.logical;
     let area = args.area.clamped(d.width, d.height).ok_or_else(|| {
-        ErrorReply::new("invalid_region", format!("the area {} is not on display {}", args.area, args.display))
+        ErrorReply::new(
+            "invalid_region",
+            format!("the area {} is not on display {}", args.area, args.display),
+        )
     })?;
     if area.width < MIN_SELECTION || area.height < MIN_SELECTION {
         return Err(ErrorReply::new(
@@ -184,10 +196,12 @@ pub(crate) async fn save(args: SelectSaveArgs, client: &Client, state: &State) -
         }
         *slot = None;
     }
-    let (source, dir, format) = (frame.path.clone(), config.output.screenshot_dir, config.output.screenshot_format);
-    let saved = tokio::task::spawn_blocking(move || pinakin_core::screenshot::save_area(&source, &dir, format, px))
-        .await
-        .map_err(|e| ErrorReply::new("internal", e.to_string()));
+    let (source, dir, format) =
+        (frame.path.clone(), config.output.screenshot_dir, config.output.screenshot_format);
+    let saved =
+        tokio::task::spawn_blocking(move || pinakin_core::screenshot::save_area(&source, &dir, format, px))
+            .await
+            .map_err(|e| ErrorReply::new("internal", e.to_string()));
     remove(&frame.path);
     let capture = saved??;
     if state.private_mode() {

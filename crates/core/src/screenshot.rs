@@ -83,7 +83,11 @@ pub fn adopt(source: &Path, dir: &Path) -> Result<Capture> {
 /// `format`. `source` is left alone. On error nothing is left in `dir`.
 pub fn save_area(source: &Path, dir: &Path, format: ImageFormat, px: PixelRect) -> Result<Capture> {
     reencode_with(source, dir, format, |w, h| {
-        if px.x.saturating_add(px.width) > w || px.y.saturating_add(px.height) > h || px.width == 0 || px.height == 0 {
+        if px.x.saturating_add(px.width) > w
+            || px.y.saturating_add(px.height) > h
+            || px.width == 0
+            || px.height == 0
+        {
             return Err(Error::InvalidRegion(format!("{px:?} is outside the {w}x{h} image")));
         }
         Ok(Some(px))
