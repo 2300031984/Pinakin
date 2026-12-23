@@ -653,6 +653,22 @@ async fn a_different_monitor_than_asked_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn scoped_recording_requires_portal_monitor_metadata() {
+    for cast in [
+        Cast::Share { position: None, size: Some((100, 100)) },
+        Cast::Share { position: Some((0, 0)), size: None },
+        Cast::Share { position: None, size: None },
+    ] {
+        let (_bus, portal, daemon, _p) = cast_setup(cast).await;
+        let (code, _) = daemon.record(RecordArgs { display: Some("A".into()), ..Default::default() }).await.unwrap_err();
+        assert_eq!(code, "source_unverified");
+        assert_eq!(portal.closed_sessions(), 1);
+        assert_eq!(count_files(&daemon.videos), 0);
+        daemon.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn one_recording_at_a_time() {
     let (_bus, _portal, daemon, _p) = cast_setup(Cast::monitor(0, 0, 320, 200)).await;
 

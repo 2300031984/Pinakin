@@ -102,7 +102,7 @@ Decided by the user on 2026-12-16. Sessions ask for `persist_mode = 2` (until re
 - **Bad tokens:** an unreadable file means no tokens. Tokens are a convenience, so file errors are logged, not returned.
 
 ### D28. The shared monitor is checked against the one requested
-With `--display` or `--region`, the stream's `position` and `size` must match the monitor's logical rectangle. Properties the portal doesn't report aren't checked. On a mismatch the session is closed, that display's token is dropped, and the error is `wrong_source`. The next attempt shows the picker again.
+With `--display` or `--region`, the stream's `position` and `size` must both be present and match the monitor's logical rectangle. Missing properties close the session with `source_unverified`. On a mismatch the session is closed, that display's token is dropped, and the error is `wrong_source`. The next attempt shows the picker again.
 
 ### D29. One recording at a time
 A second `record_start` gets `already_recording`. `record_stop` without a recording gets `not_recording`, and with another id gets `unknown_recording`. The recording id is the file name without `.mp4`, e.g. `pinakin-2026-12-16_21-29-33`, so ids are unique wherever file names are (D6).
