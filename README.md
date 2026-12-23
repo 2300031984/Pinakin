@@ -10,7 +10,7 @@ A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI age
 - Screen recording to MP4 (H.264) with hardware encoding when available
 - Agent control over MCP, with private mode, approval, scoped captures, and an audit log
 - Desktop UI (Tauri 2) for captures, gallery, agent activity, and settings
-- Works on Hyprland, niri, and COSMIC
+- Targets Hyprland, niri, and COSMIC; GNOME Wayland has had limited capture testing
 
 ## Supported platforms
 
@@ -23,6 +23,16 @@ A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI age
 
 Pinakin needs a Wayland session. X11-only sessions are not supported.
 
+GNOME uses the Mutter compositor. Pinakin detects GNOME in the Shortcuts page, including Ubuntu's `ubuntu:GNOME` desktop value. On one Ubuntu GNOME Wayland session, an earlier build successfully listed the display and used MCP to take a screenshot, record a short video, and extract a frame. That was a single-monitor check, not full GNOME support testing. The newer scoped-capture safeguards below have not yet been tested on GNOME.
+
+To check your current session, run:
+
+```sh
+printf 'Desktop: %s\nSession: %s\n' "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"
+```
+
+For example, `ubuntu:GNOME` and `wayland` indicate an Ubuntu GNOME Wayland session, not Hyprland, niri, or COSMIC.
+
 ## Requirements
 
 - PipeWire and WirePlumber
@@ -30,6 +40,7 @@ Pinakin needs a Wayland session. X11-only sessions are not supported.
   - Hyprland: `xdg-desktop-portal-hyprland`
   - niri: `xdg-desktop-portal-gnome`
   - COSMIC: `xdg-desktop-portal-cosmic`
+  - GNOME Wayland (limited testing): `xdg-desktop-portal-gnome`
 - GStreamer with the PipeWire plugin and encoder plugins (`x264enc`, or a hardware encoder)
 - Rust stable (to build from source); the desktop app needs Rust 1.92 or later
 - For the desktop app: WebKitGTK 4.1, libsoup 3 and an AppIndicator library (Fedora: `webkit2gtk4.1-devel libsoup3-devel libappindicator-gtk3-devel`)
@@ -64,7 +75,7 @@ Options:
 | `--uninstall` | Removes what the script installed; keeps your captures and config |
 | `--verbose` | Shows the full output of every step |
 
-It installs only the packages you're missing, and the portal backend for your compositor if it can tell which one you run. Each step shows as one line; the output of the package manager, git and cargo goes to `~/.local/state/pinakin/install.log`, and if a step fails the script prints the end of that log. It warns if `~/.local/bin` isn't on your `PATH`, or if no H.264 encoder is found.
+It installs only the packages you're missing, and the portal backend for your compositor if it can tell which one you run. On GNOME, it selects `xdg-desktop-portal-gnome`. Each step shows as one line; the output of the package manager, git and cargo goes to `~/.local/state/pinakin/install.log`, and if a step fails the script prints the end of that log. It warns if `~/.local/bin` isn't on your `PATH`, or if no H.264 encoder is found.
 
 To build by hand instead:
 
@@ -132,6 +143,8 @@ bind = $mainMod ALT, V, exec, pinakin toggle
 ```
 
 **COSMIC:** add the commands in Settings → Keyboard → Keyboard Shortcuts → Custom. Menu names vary by version.
+
+**GNOME:** open Settings › Shortcuts in Pinakin for the commands and keys, then add them in GNOME's keyboard settings as custom shortcuts. Check for clashes with existing shortcuts first.
 
 On Hyprland and COSMIC, check for clashes with your existing binds first. Settings › Shortcuts in the app has the lines for every action.
 
