@@ -35,9 +35,10 @@ use gstreamer_allocators as gst_allocators;
 use crate::error::{Error, Result};
 use crate::geometry::{self, Crop};
 
-/// Encoders in order of preference: VA-API hardware first, x264 as the
-/// fallback (5.2).
-pub const ENCODERS: [&str; 3] = ["vah264enc", "vah264lpenc", "x264enc"];
+/// Encoders in order of preference: VA-API hardware first, then x264, then
+/// Cisco's OpenH264, which some distros ship when they leave out x264
+/// (5.2, D88).
+pub const ENCODERS: [&str; 4] = ["vah264enc", "vah264lpenc", "x264enc", "openh264enc"];
 
 /// How long the pipeline gets to write the end of the file after EOS.
 pub const FINALIZE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -120,11 +121,52 @@ pub fn select_encoder() -> Result<&'static str> {
         found
     });
     chosen.ok_or_else(|| {
+        let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
         Error::EncoderUnavailable(format!(
-            "none of {} works; install the GStreamer VA plugin or x264enc",
-            ENCODERS.join(", ")
+            "none of {} works; {}",
+            ENCODERS.join(", "),
+            encoder_hint(&os_release)
         ))
     })
+}
+
+/// The distro family named by `/etc/os-release`'s `ID` and `ID_LIKE`.
+fn distro_family(os_release: &str) -> Option<&'static str> {
+    let ids = os_release
+        .lines()
+        .filter_map(|l| l.strip_prefix("ID=").or_else(|| l.strip_prefix("ID_LIKE=")))
+        .flat_map(|v| v.trim_matches('"').split_whitespace().collect::<Vec<_>>());
+    for id in ids {
+        let family = match id {
+            "fedora" | "rhel" | "centos" => "fedora",
+            "arch" | "cachyos" | "endeavouros" | "manjaro" => "arch",
+            "debian" | "ubuntu" | "pop" | "linuxmint" => "debian",
+            id if id.starts_with("opensuse") || id == "suse" || id == "sles" => "suse",
+            _ => continue,
+        };
+        return Some(family);
+    }
+    None
+}
+
+/// What to install for an H.264 encoder on this distro (D89). Package names
+/// were checked in each distro's repositories.
+pub fn encoder_hint(os_release: &str) -> String {
+    match distro_family(os_release) {
+        Some("fedora") => "install gstreamer1-plugin-openh264 (sudo dnf install \
+                           gstreamer1-plugin-openh264), or gstreamer1-plugins-ugly from RPM Fusion \
+                           for x264enc"
+            .into(),
+        Some("arch") => "install gst-plugins-ugly (sudo pacman -S gst-plugins-ugly) for x264enc".into(),
+        Some("debian") => "install gstreamer1.0-plugins-ugly (sudo apt install \
+                           gstreamer1.0-plugins-ugly) for x264enc"
+            .into(),
+        Some("suse") => "install libopenh264-8 from openSUSE's openh264 repository (sudo zypper \
+                         install libopenh264-8) for openh264enc, or gstreamer-plugins-ugly-codecs from \
+                         Packman for x264enc"
+            .into(),
+        _ => "install the GStreamer plugin with x264enc (usually gst-plugins-ugly) or openh264enc".into(),
+    }
 }
 
 fn probe_encoder(name: &str) -> bool {
@@ -187,6 +229,16 @@ fn bitrate_kbps(fps: u32) -> u32 {
 }
 
 fn make_encoder(name: &'static str, fps: u32) -> Result<gst::Element> {
+    if name == "openh264enc" {
+        // OpenH264 counts in bit/s and calls the keyframe interval a GOP.
+        let enc = make(name)?;
+        enc.set_property("bitrate", bitrate_kbps(fps).saturating_mul(1000));
+        enc.set_property("gop-size", fps.saturating_mul(2));
+        enc.set_property_from_str("rate-control", "bitrate");
+        enc.set_property_from_str("usage-type", "screen");
+        enc.set_property_from_str("complexity", "low");
+        return Ok(enc);
+    }
     let enc = make(name)?;
     enc.set_property("bitrate", bitrate_kbps(fps));
     enc.set_property("key-int-max", fps.saturating_mul(2));
@@ -337,6 +389,11 @@ impl Recorder {
     pub fn start(opts: RecordOptions) -> Result<Recorder> {
         init()?;
         let encoder = select_encoder()?;
+        Self::start_with(opts, encoder)
+    }
+
+    /// [`Recorder::start`] with a given encoder from [`ENCODERS`].
+    fn start_with(opts: RecordOptions, encoder: &'static str) -> Result<Recorder> {
         let RecordOptions { path, fps, crop, source } = opts;
 
         let src = make_source(&source)?;
@@ -582,6 +639,55 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
         assert!((1.5..=2.7).contains(&secs), "kept {secs} s of a 2.6 s recording");
+    }
+
+    /// D88: OpenH264, the last fallback, makes a file that plays at the
+    /// right speed. Skipped when the plugin isn't installed. Needs `ffprobe`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn openh264_records_a_playable_file() {
+        init().unwrap();
+        if !probe_encoder("openh264enc") {
+            eprintln!("skipped: openh264enc is not installed or doesn't work");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("openh264.mp4");
+        let opts = RecordOptions {
+            path: path.clone(),
+            fps: 30,
+            crop: None,
+            source: Source::TestPattern { width: 640, height: 360, num_buffers: None },
+        };
+        let recorder = tokio::task::spawn_blocking(move || Recorder::start_with(opts, "openh264enc"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recorder.encoder(), "openh264enc");
+        let finished = recorder.run(tokio::time::sleep(Duration::from_secs(2))).await.unwrap();
+
+        let out = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-count_frames", "-select_streams", "v:0"])
+            .args(["-show_entries", "stream=codec_name,nb_read_frames", "-of", "csv=p=0"])
+            .arg(&finished.path)
+            .output()
+            .expect("ffprobe must be installed to run recording tests (R15)");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let (codec, frames) = text.trim().split_once(',').unwrap();
+        assert_eq!(codec, "h264");
+        let frames: u32 = frames.parse().unwrap();
+        assert!((50..=70).contains(&frames), "{frames} frames in 2 s at 30 fps");
+    }
+
+    #[test]
+    fn encoder_hint_names_the_distro_package() {
+        let hint = |os: &str| encoder_hint(os);
+        assert!(hint("ID=fedora\nVERSION_ID=44\n").contains("gstreamer1-plugin-openh264"));
+        assert!(hint("ID=cachyos\nID_LIKE=arch\n").contains("gst-plugins-ugly"));
+        assert!(hint("ID=pop\nID_LIKE=\"ubuntu debian\"\n").contains("gstreamer1.0-plugins-ugly"));
+        assert!(hint("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n").contains("libopenh264-8"));
+        assert!(hint("ID=nixos\n").contains("x264enc"));
+        assert!(hint("").contains("openh264enc"));
     }
 
     /// niri's DMA-BUF chunks claim one byte; the probe rewraps them at the
