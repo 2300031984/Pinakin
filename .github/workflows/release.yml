@@ -1,0 +1,144 @@
+# Pushing a tag such as v0.1.0 makes a DRAFT release (D100). It checks that
+# the tag and every file agree on the version, runs CI and every package
+# build and install test, and only if all of them pass, uploads the
+# packages, the source tarball, the PKGBUILD and SHA256SUMS, with build
+# attestations, to a draft release. Nothing is published: a person reviews
+# the draft and publishes it (docs/releasing.md).
+#
+# Started by hand from the Actions tab, it is a dry run: the same checks
+# and builds, with the release files kept as an artifact of the run. A dry
+# run makes no attestation and no release, and never needs a tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Also check the versions against this tag, such as v0.1.0 (optional)"
+        required: false
+        default: ""
+
+# Each job asks for what it needs. Only the release job can write to the
+# repository.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: versions agree
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: check
+        name: Check the tag, Cargo.toml, the spec and the PKGBUILD
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: packaging/check-version.sh "$TAG"
+
+  ci:
+    name: CI
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  packages:
+    name: Packages
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/packages.yml
+
+  assemble:
+    name: release files
+    needs: [version, ci, packages]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Every artifact of this run, each in a folder of its own name.
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Check the file names, write SHA256SUMS and the release notes
+        run: packaging/release/assemble.sh "$VERSION" artifacts release
+
+      - name: Show the notes
+        run: cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-v${{ needs.version.outputs.version }}
+          path: release/
+          if-no-files-found: error
+
+  attest:
+    name: attestations
+    if: github.event_name == 'push'
+    needs: [version, assemble]
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-v${{ needs.version.outputs.version }}
+          path: release
+
+      # Signed build provenance for every file, SHA256SUMS included. Check
+      # one with: gh attestation verify FILE --repo youngoat911/pinakin
+      - uses: actions/attest@v4
+        with:
+          subject-path: release/assets/*
+
+  release:
+    name: draft release
+    if: github.event_name == 'push'
+    needs: [version, assemble, attest]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-v${{ needs.version.outputs.version }}
+          path: release
+
+      - name: Upload the files to a new draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Never touch a release that exists, draft or not: delete a stale
+          # draft by hand, then run this job again.
+          if gh release view "$TAG" --json isDraft >/dev/null 2>&1; then
+            echo "::error::A release for $TAG exists already. Delete it if it is a stale draft, then re-run this job."
+            exit 1
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "Pinakin $VERSION" \
+            --notes-file release/notes.md release/assets/*
+          # GitHub renames assets whose names it doesn't accept, which
+          # would break the links in the notes.
+          diff <(cd release/assets && printf '%s\n' * | sort) \
+            <(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
+          echo "Draft release for $TAG is ready for review:"
+          gh release view "$TAG" --json url --jq .url

@@ -2,18 +2,22 @@
 # clippy with warnings as errors, and the whole test suite, the desktop app
 # included. The tests use a mock portal on a private D-Bus, a GStreamer
 # test pattern instead of a screen, and ffprobe to check recordings (R15).
+# The release workflow calls it too (D100).
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # When the release workflow calls this one, github.workflow is the
+  # caller's name, so its run gets a group of its own.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
