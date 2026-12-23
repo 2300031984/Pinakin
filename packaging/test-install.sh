@@ -59,7 +59,11 @@ for f in /usr/share/applications/io.github.youngoat911.pinakin.desktop /usr/lib/
   /usr/share/pinakin/examples/portals/hyprland-portals.conf /usr/share/pinakin/examples/portals/cosmic-portals.conf; do
   if [ -f "$f" ]; then pass "$f"; else fail "$f is missing"; fi
 done
-licenses="$(find /usr/share/licenses/pinakin /usr/share/doc/pinakin -maxdepth 1 -type f 2>/dev/null | wc -l)"
+# Each format puts them in one of these; the other folder may not exist.
+licenses=0
+for d in /usr/share/licenses/pinakin /usr/share/doc/pinakin; do
+    if [ -d "$d" ]; then licenses=$((licenses + $(find "$d" -maxdepth 1 -type f | wc -l))); fi
+done
 if [ "$licenses" -gt 0 ]; then pass "licence files"; else fail "no licence files"; fi
 
 say "GStreamer elements"
