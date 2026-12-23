@@ -447,6 +447,18 @@ mod tests {
     }
 
     #[test]
+    fn config_examples_match_the_default_binds() {
+        let niri = include_str!("../../../config/niri.kdl");
+        let hyprland = include_str!("../../../config/hyprland.conf");
+        for (compositor, example) in [(Compositor::Niri, niri), (Compositor::Hyprland, hyprland)] {
+            let text = snippet(compositor, &defaults());
+            for line in text.lines().filter(|l| l.contains("pinakin")) {
+                assert!(example.lines().any(|l| l == line), "config example lacks {line:?}");
+            }
+        }
+    }
+
+    #[test]
     fn niri_binds_spawn_each_command() {
         assert_eq!(
             snippet(Compositor::Niri, &defaults()),

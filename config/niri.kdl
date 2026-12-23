@@ -1,0 +1,15 @@
+// Pinakin binds for niri. Copy this file to ~/.config/niri/pinakin.kdl and
+// add this line to ~/.config/niri/config.kdl once:
+//
+//     include "pinakin.kdl"
+//
+// niri reloads its config when you save it. Settings › Shortcuts in the app
+// writes the same file, and shows which keys your config already uses.
+// Super+Shift+R is left alone: niri's default config uses it.
+
+binds {
+    Super+Shift+S { spawn "pinakin" "shot"; }
+    Super+Alt+V { spawn "pinakin" "toggle"; }
+    Super+Shift+X { spawn "pinakin" "private"; }
+    Super+Shift+O { spawn "pinakin-app" "--toggle"; }
+}
