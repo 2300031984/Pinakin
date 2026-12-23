@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use gstreamer as gst;
-use gstreamer_allocators as gst_allocators;
 use gstreamer::prelude::*;
+use gstreamer_allocators as gst_allocators;
 
 use crate::error::{Error, Result};
 use crate::geometry::{self, Crop};
@@ -177,9 +177,9 @@ pub fn crop_margins(crop: Option<&Crop>, width: u32, height: u32) -> Margins {
 }
 
 fn make(factory: &str) -> Result<gst::Element> {
-    gst::ElementFactory::make(factory).build().map_err(|_| {
-        Error::RecordingFailed(format!("GStreamer element {factory} is not installed"))
-    })
+    gst::ElementFactory::make(factory)
+        .build()
+        .map_err(|_| Error::RecordingFailed(format!("GStreamer element {factory} is not installed")))
 }
 
 fn bitrate_kbps(fps: u32) -> u32 {
@@ -201,7 +201,11 @@ fn make_encoder(name: &'static str, fps: u32) -> Result<gst::Element> {
 /// long. GStreamer then cannot import the buffer, and a fallback copy reads
 /// past its end. Rewrap such memory at the buffer's real size, keeping the
 /// original buffer alive until the frame is done with.
-fn fix_dmabuf_sizes(buf: &mut gst::Buffer, allocator: &gst_allocators::DmaBufAllocator, pts: Option<gst::ClockTime>) {
+fn fix_dmabuf_sizes(
+    buf: &mut gst::Buffer,
+    allocator: &gst_allocators::DmaBufAllocator,
+    pts: Option<gst::ClockTime>,
+) {
     use gst_allocators::prelude::*;
     use std::io::{Seek, SeekFrom};
     use std::mem::ManuallyDrop;
@@ -237,9 +241,8 @@ fn fix_dmabuf_sizes(buf: &mut gst::Buffer, allocator: &gst_allocators::DmaBufAll
     for (i, fd, real) in fixes {
         // SAFETY: DONT_CLOSE leaves the fd to PipeWire; the parent meta keeps
         // the original buffer, and so the fd, alive as long as this memory.
-        let mem = unsafe {
-            allocator.alloc_dmabuf_with_flags(fd, real, gst_allocators::FdMemoryFlags::DONT_CLOSE)
-        };
+        let mem =
+            unsafe { allocator.alloc_dmabuf_with_flags(fd, real, gst_allocators::FdMemoryFlags::DONT_CLOSE) };
         if let Ok(mem) = mem {
             b.replace_memory(i, mem);
         }
@@ -348,9 +351,7 @@ impl Recorder {
         let rate_caps = make("capsfilter")?;
         rate_caps.set_property(
             "caps",
-            gst::Caps::builder("video/x-raw")
-                .field("framerate", gst::Fraction::new(fps as i32, 1))
-                .build(),
+            gst::Caps::builder("video/x-raw").field("framerate", gst::Fraction::new(fps as i32, 1)).build(),
         );
         let convert2 = make("videoconvert")?;
         let enc = make_encoder(encoder, fps)?;
@@ -361,10 +362,8 @@ impl Recorder {
         sink.set_property("location", path.to_string_lossy().as_ref());
 
         let pipeline = gst::Pipeline::with_name("pinakin-recorder");
-        let chain = [
-            &src, &queue, &convert, &videocrop, &rate, &rate_caps, &convert2, &enc, &parse, &mux,
-            &sink,
-        ];
+        let chain =
+            [&src, &queue, &convert, &videocrop, &rate, &rate_caps, &convert2, &enc, &parse, &mux, &sink];
         let failed = |what: &str| Error::RecordingFailed(format!("building the pipeline: {what}"));
         pipeline.add_many(chain).map_err(|_| failed("adding elements"))?;
         gst::Element::link_many(chain).map_err(|_| failed("linking elements"))?;
@@ -402,15 +401,7 @@ impl Recorder {
             Source::PipeWire { fd, .. } => Some(fd),
             Source::TestPattern { .. } => None,
         };
-        let recorder = Recorder {
-            pipeline,
-            source: src,
-            entry,
-            first_frame,
-            path,
-            encoder,
-            _fd: fd,
-        };
+        let recorder = Recorder { pipeline, source: src, entry, first_frame, path, encoder, _fd: fd };
         if let Err(e) = recorder.pipeline.set_state(gst::State::Playing) {
             let _ = recorder.pipeline.set_state(gst::State::Null);
             // filesink has already created the file; don't leave it empty.
@@ -539,18 +530,12 @@ mod tests {
 
     #[test]
     fn no_crop_keeps_even_frames_whole() {
-        assert_eq!(
-            crop_margins(None, 1920, 1080),
-            Margins { left: 0, right: 0, top: 0, bottom: 0 }
-        );
+        assert_eq!(crop_margins(None, 1920, 1080), Margins { left: 0, right: 0, top: 0, bottom: 0 });
     }
 
     #[test]
     fn odd_frames_lose_one_pixel() {
-        assert_eq!(
-            crop_margins(None, 1921, 1081),
-            Margins { left: 0, right: 1, top: 0, bottom: 1 }
-        );
+        assert_eq!(crop_margins(None, 1921, 1081), Margins { left: 0, right: 1, top: 0, bottom: 1 });
     }
 
     #[test]
@@ -572,7 +557,7 @@ mod tests {
         assert_eq!(100 - m.top - m.bottom, 50);
     }
 
-/// O9: a recording that is never finished (the daemon killed) still
+    /// O9: a recording that is never finished (the daemon killed) still
     /// plays up to its last fragment. Needs `ffprobe` (R15).
     #[tokio::test(flavor = "multi_thread")]
     async fn unfinished_recording_still_plays() {
@@ -584,10 +569,7 @@ mod tests {
             crop: None,
             source: Source::TestPattern { width: 320, height: 200, num_buffers: None },
         };
-        let recorder = tokio::task::spawn_blocking(move || Recorder::start(opts))
-            .await
-            .unwrap()
-            .unwrap();
+        let recorder = tokio::task::spawn_blocking(move || Recorder::start(opts)).await.unwrap().unwrap();
         tokio::time::sleep(Duration::from_millis(2600)).await;
         // No EOS: the muxer never writes its end, as with SIGKILL.
         let _ = recorder.pipeline.set_state(gst::State::Null);

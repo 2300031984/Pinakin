@@ -244,7 +244,9 @@ fn our_action(body: &str) -> Option<&'static Action> {
     };
     let (program, args) = words.split_first()?;
     let program = Path::new(program).file_name()?.to_str()?;
-    ACTIONS.iter().find(|a| a.program == program && a.args.iter().copied().eq(args.iter().map(String::as_str)))
+    ACTIONS
+        .iter()
+        .find(|a| a.program == program && a.args.iter().copied().eq(args.iter().map(String::as_str)))
 }
 
 /// Adds one file's binds to `found`, and returns the files it includes.
@@ -342,7 +344,11 @@ pub fn check_keys(keys: &str) -> Result<(), String> {
 }
 
 /// The compositor this session runs, from the environment.
-pub fn detect(current_desktop: Option<&str>, niri_socket: bool, hyprland_signature: bool) -> Option<Compositor> {
+pub fn detect(
+    current_desktop: Option<&str>,
+    niri_socket: bool,
+    hyprland_signature: bool,
+) -> Option<Compositor> {
     for name in current_desktop.unwrap_or("").split(':') {
         match name.to_ascii_lowercase().as_str() {
             "niri" => return Some(Compositor::Niri),
@@ -363,7 +369,8 @@ pub fn detect(current_desktop: Option<&str>, niri_socket: bool, hyprland_signatu
 /// The file Pinakin's niri binds go in, beside `config.kdl`.
 pub const NIRI_FILE: &str = "pinakin.kdl";
 /// The first line of that file, so Pinakin only ever replaces its own.
-pub const NIRI_HEADER: &str = "// Pinakin's keybinds. Pinakin rewrites this file; change keys in Pinakin's Settings.";
+pub const NIRI_HEADER: &str =
+    "// Pinakin's keybinds. Pinakin rewrites this file; change keys in Pinakin's Settings.";
 
 /// Where the snippet goes, in words.
 pub fn target(c: Compositor) -> &'static str {
@@ -443,7 +450,8 @@ mod tests {
     fn niri_binds_spawn_each_command() {
         assert_eq!(
             snippet(Compositor::Niri, &defaults()),
-            format!("{NIRI_HEADER}\n") + "binds {\n    Super+Shift+S { spawn \"pinakin\" \"shot\"; }\n    \
+            format!("{NIRI_HEADER}\n")
+                + "binds {\n    Super+Shift+S { spawn \"pinakin\" \"shot\"; }\n    \
              Super+Alt+V { spawn \"pinakin\" \"toggle\"; }\n    \
              Super+Shift+X { spawn \"pinakin\" \"private\"; }\n    \
              Super+Shift+O { spawn \"pinakin-app\" \"--toggle\"; }\n}"
@@ -462,7 +470,10 @@ mod tests {
     #[test]
     fn cosmic_gets_steps() {
         let text = snippet(Compositor::Cosmic, &defaults());
-        assert!(text.contains("Switch private mode: command \"pinakin private\", keys Super+Shift+X"), "{text}");
+        assert!(
+            text.contains("Switch private mode: command \"pinakin private\", keys Super+Shift+X"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -518,7 +529,10 @@ include "pinakin.kdl"
         assert_eq!(found.ours.get("screenshot").map(String::as_str), Some("Mod+Shift+S"));
         assert_eq!(found.ours.get("window").map(String::as_str), Some("Mod+Shift+O"));
         assert!(!found.ours.contains_key("private"), "commented out with /-");
-        assert_eq!(found.taken.get("shift+super+r").map(String::as_str), Some("switch-preset-column-width-back"));
+        assert_eq!(
+            found.taken.get("shift+super+r").map(String::as_str),
+            Some("switch-preset-column-width-back")
+        );
         assert_eq!(found.taken.get("alt+super+l").map(String::as_str), Some("spawn \"swaylock\" \"-f\""));
         assert!(!found.taken.contains_key("shift+super+x"));
     }
@@ -549,7 +563,11 @@ include "pinakin.kdl"
     fn included_files_are_read_too() {
         let dir = std::env::temp_dir().join(format!("pinakin-niri-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("config.kdl"), "include \"pinakin.kdl\"\nbinds {\n    Mod+Q { close-window; }\n}\n").unwrap();
+        std::fs::write(
+            dir.join("config.kdl"),
+            "include \"pinakin.kdl\"\nbinds {\n    Mod+Q { close-window; }\n}\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("pinakin.kdl"), snippet(Compositor::Niri, &defaults())).unwrap();
         let found = scan_niri(&dir.join("config.kdl"));
         std::fs::remove_dir_all(&dir).unwrap();

@@ -10,15 +10,13 @@ use pinakin_core::captures::CaptureKind;
 use pinakin_core::{ImageFormat, Rect};
 use pinakin_daemon::client::{self, START_TIMEOUT};
 use pinakin_daemon::protocol::{
-    Client, ErrorReply, FramesArgs, ListArgs, RecordArgs, Reply, Request, Response, ScreenshotArgs,
-    StopArgs,
+    Client, ErrorReply, FramesArgs, ListArgs, RecordArgs, Reply, Request, Response, ScreenshotArgs, StopArgs,
 };
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{
-    ErrorData, Peer, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler,
-    tool_router,
+    ErrorData, Peer, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -145,10 +143,7 @@ fn image_block(bytes: Vec<u8>, budget: usize) -> Result<(ContentBlock, u32, u32)
     Ok((ContentBlock::image(p.base64, p.mime), p.width, p.height))
 }
 
-async fn read_image(
-    path: &std::path::Path,
-    budget: usize,
-) -> Result<(ContentBlock, u32, u32), ErrorReply> {
+async fn read_image(path: &std::path::Path, budget: usize) -> Result<(ContentBlock, u32, u32), ErrorReply> {
     let bytes = tokio::fs::read(path)
         .await
         .map_err(|e| ErrorReply::new("io", format!("reading {}: {e}", path.display())))?;
@@ -209,30 +204,32 @@ impl Pinakin {
         peer: Peer<RoleServer>,
         Parameters(p): Parameters<ScreenshotParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let args = ScreenshotArgs {
-                display: p.display,
-                region: p.region.map(Rect::from),
-                format: Some(ImageFormat::Png),
-                dir: None,
-            };
-            let request = Request::Screenshot(args);
-            let capture = match self.call(agent(&peer, "screenshot"), request).await? {
-                Reply::Screenshot(c) => c,
-                other => return Err(unexpected(other)),
-            };
-            let (image, sent_w, sent_h) = read_image(&capture.path, images::budget(1)).await?;
-            let info = json!({
-                "id": stem(&capture.path),
-                "path": capture.path,
-                "width": capture.width,
-                "height": capture.height,
-                "sent_width": sent_w,
-                "sent_height": sent_h,
-            });
-            Ok(CallToolResult::success(vec![image, json_block(info)]))
-        }
-        .await)
+        finish(
+            async {
+                let args = ScreenshotArgs {
+                    display: p.display,
+                    region: p.region.map(Rect::from),
+                    format: Some(ImageFormat::Png),
+                    dir: None,
+                };
+                let request = Request::Screenshot(args);
+                let capture = match self.call(agent(&peer, "screenshot"), request).await? {
+                    Reply::Screenshot(c) => c,
+                    other => return Err(unexpected(other)),
+                };
+                let (image, sent_w, sent_h) = read_image(&capture.path, images::budget(1)).await?;
+                let info = json!({
+                    "id": stem(&capture.path),
+                    "path": capture.path,
+                    "width": capture.width,
+                    "height": capture.height,
+                    "sent_width": sent_w,
+                    "sent_height": sent_h,
+                });
+                Ok(CallToolResult::success(vec![image, json_block(info)]))
+            }
+            .await,
+        )
     }
 
     #[tool(description = "Start recording the screen to an MP4 file. Returns the recording id. \
@@ -244,22 +241,24 @@ impl Pinakin {
         peer: Peer<RoleServer>,
         Parameters(p): Parameters<RecordStartParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let args = RecordArgs {
-                display: p.display,
-                region: p.region.map(Rect::from),
-                fps: p.fps,
-                dir: None,
-            };
-            let request = Request::RecordStart(args);
-            match self.call(agent(&peer, "record_start"), request).await? {
-                Reply::RecordingStarted(r) => Ok(CallToolResult::success(vec![json_block(
-                    json!({"id": r.id, "path": r.path, "fps": r.fps}),
-                )])),
-                other => Err(unexpected(other)),
+        finish(
+            async {
+                let args = RecordArgs {
+                    display: p.display,
+                    region: p.region.map(Rect::from),
+                    fps: p.fps,
+                    dir: None,
+                };
+                let request = Request::RecordStart(args);
+                match self.call(agent(&peer, "record_start"), request).await? {
+                    Reply::RecordingStarted(r) => Ok(CallToolResult::success(vec![json_block(
+                        json!({"id": r.id, "path": r.path, "fps": r.fps}),
+                    )])),
+                    other => Err(unexpected(other)),
+                }
             }
-        }
-        .await)
+            .await,
+        )
     }
 
     #[tool(description = "Stop a recording and finish its file. Returns the file path, duration in seconds \
@@ -269,33 +268,37 @@ impl Pinakin {
         peer: Peer<RoleServer>,
         Parameters(p): Parameters<RecordStopParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let request = Request::RecordStop(StopArgs { id: Some(p.id) });
-            match self.call(agent(&peer, "record_stop"), request).await? {
-                Reply::RecordingSaved(r) => Ok(CallToolResult::success(vec![json_block(json!({
-                    "id": r.id,
-                    "path": r.path,
-                    "duration_secs": r.duration_secs,
-                    "size_bytes": r.size_bytes,
-                }))])),
-                other => Err(unexpected(other)),
+        finish(
+            async {
+                let request = Request::RecordStop(StopArgs { id: Some(p.id) });
+                match self.call(agent(&peer, "record_stop"), request).await? {
+                    Reply::RecordingSaved(r) => Ok(CallToolResult::success(vec![json_block(json!({
+                        "id": r.id,
+                        "path": r.path,
+                        "duration_secs": r.duration_secs,
+                        "size_bytes": r.size_bytes,
+                    }))])),
+                    other => Err(unexpected(other)),
+                }
             }
-        }
-        .await)
+            .await,
+        )
     }
 
     #[tool(description = "List the recordings in progress, with their ids and elapsed seconds.")]
     async fn record_status(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let request = Request::Status;
-            match self.call(agent(&peer, "record_status"), request).await? {
-                Reply::Status(s) => {
-                    Ok(CallToolResult::success(vec![json_block(json!({"recordings": s.recordings}))]))
+        finish(
+            async {
+                let request = Request::Status;
+                match self.call(agent(&peer, "record_status"), request).await? {
+                    Reply::Status(s) => {
+                        Ok(CallToolResult::success(vec![json_block(json!({"recordings": s.recordings}))]))
+                    }
+                    other => Err(unexpected(other)),
                 }
-                other => Err(unexpected(other)),
             }
-        }
-        .await)
+            .await,
+        )
     }
 
     #[tool(description = "Return the most recent screenshots as images, newest first, each preceded by \
@@ -305,36 +308,38 @@ impl Pinakin {
         peer: Peer<RoleServer>,
         Parameters(p): Parameters<LatestParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let n = p.n.unwrap_or(DEFAULT_LATEST);
-            if !(1..=MAX_LATEST).contains(&n) {
-                return Err(ErrorReply::new(
-                    "invalid_request",
-                    format!("n must be between 1 and {MAX_LATEST}"),
-                ));
+        finish(
+            async {
+                let n = p.n.unwrap_or(DEFAULT_LATEST);
+                if !(1..=MAX_LATEST).contains(&n) {
+                    return Err(ErrorReply::new(
+                        "invalid_request",
+                        format!("n must be between 1 and {MAX_LATEST}"),
+                    ));
+                }
+                let args = ListArgs { limit: Some(n as usize), kind: Some(CaptureKind::Screenshot) };
+                let request = Request::ListCaptures(args);
+                let captures = match self.call(agent(&peer, "latest_screenshots"), request).await? {
+                    Reply::Captures(c) => c.captures,
+                    other => return Err(unexpected(other)),
+                };
+                if captures.is_empty() {
+                    return Ok(CallToolResult::success(vec![json_block(json!({"screenshots": []}))]));
+                }
+                let budget = images::budget(captures.len());
+                let mut content = Vec::with_capacity(captures.len() * 2);
+                for c in captures {
+                    let (image, _, _) = read_image(&c.path, budget).await?;
+                    content.push(json_block(json!({
+                        "id": c.id, "path": c.path, "modified": c.modified,
+                        "width": c.width, "height": c.height,
+                    })));
+                    content.push(image);
+                }
+                Ok(CallToolResult::success(content))
             }
-            let args = ListArgs { limit: Some(n as usize), kind: Some(CaptureKind::Screenshot) };
-            let request = Request::ListCaptures(args);
-            let captures = match self.call(agent(&peer, "latest_screenshots"), request).await? {
-                Reply::Captures(c) => c.captures,
-                other => return Err(unexpected(other)),
-            };
-            if captures.is_empty() {
-                return Ok(CallToolResult::success(vec![json_block(json!({"screenshots": []}))]));
-            }
-            let budget = images::budget(captures.len());
-            let mut content = Vec::with_capacity(captures.len() * 2);
-            for c in captures {
-                let (image, _, _) = read_image(&c.path, budget).await?;
-                content.push(json_block(json!({
-                    "id": c.id, "path": c.path, "modified": c.modified,
-                    "width": c.width, "height": c.height,
-                })));
-                content.push(image);
-            }
-            Ok(CallToolResult::success(content))
-        }
-        .await)
+            .await,
+        )
     }
 
     #[tool(description = "Return frames of a recording at the given times (seconds) as images. \
@@ -344,64 +349,68 @@ impl Pinakin {
         peer: Peer<RoleServer>,
         Parameters(p): Parameters<FramesParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let args = FramesArgs {
-                path: PathBuf::from(p.path),
-                timestamps: p.timestamps,
-                max_edge: Some(images::MAX_EDGE),
-            };
-            let request = Request::ExtractFrames(args);
-            let frames = match self.call(agent(&peer, "extract_frames"), request).await? {
-                Reply::Frames(f) => f.frames,
-                other => return Err(unexpected(other)),
-            };
-            let content = tokio::task::spawn_blocking(move || {
-                use base64::Engine;
-                let budget = images::budget(frames.len());
-                let mut content = Vec::with_capacity(frames.len() * 2);
-                for f in frames {
-                    let bytes = base64::engine::general_purpose::STANDARD
-                        .decode(&f.png_base64)
-                        .map_err(|e| ErrorReply::new("daemon_protocol", e.to_string()))?;
-                    let (image, _, _) = image_block(bytes, budget)?;
-                    content.push(json_block(json!({
-                        "timestamp_secs": f.timestamp_secs, "width": f.width, "height": f.height,
-                    })));
-                    content.push(image);
-                }
-                Ok::<_, ErrorReply>(content)
-            })
-            .await
-            .map_err(|e| ErrorReply::new("internal", e.to_string()))??;
-            Ok(CallToolResult::success(content))
-        }
-        .await)
+        finish(
+            async {
+                let args = FramesArgs {
+                    path: PathBuf::from(p.path),
+                    timestamps: p.timestamps,
+                    max_edge: Some(images::MAX_EDGE),
+                };
+                let request = Request::ExtractFrames(args);
+                let frames = match self.call(agent(&peer, "extract_frames"), request).await? {
+                    Reply::Frames(f) => f.frames,
+                    other => return Err(unexpected(other)),
+                };
+                let content = tokio::task::spawn_blocking(move || {
+                    use base64::Engine;
+                    let budget = images::budget(frames.len());
+                    let mut content = Vec::with_capacity(frames.len() * 2);
+                    for f in frames {
+                        let bytes = base64::engine::general_purpose::STANDARD
+                            .decode(&f.png_base64)
+                            .map_err(|e| ErrorReply::new("daemon_protocol", e.to_string()))?;
+                        let (image, _, _) = image_block(bytes, budget)?;
+                        content.push(json_block(json!({
+                            "timestamp_secs": f.timestamp_secs, "width": f.width, "height": f.height,
+                        })));
+                        content.push(image);
+                    }
+                    Ok::<_, ErrorReply>(content)
+                })
+                .await
+                .map_err(|e| ErrorReply::new("internal", e.to_string()))??;
+                Ok(CallToolResult::success(content))
+            }
+            .await,
+        )
     }
 
     #[tool(description = "List the monitors: name, position and size in logical coordinates, and scale.")]
     async fn list_displays(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let request = Request::ListDisplays;
-            let displays = match self.call(agent(&peer, "list_displays"), request).await? {
-                Reply::Displays(d) => d.displays,
-                other => return Err(unexpected(other)),
-            };
-            let displays: Vec<_> = displays
-                .into_iter()
-                .map(|d| {
-                    json!({
-                        "name": d.name,
-                        "x": d.logical.x,
-                        "y": d.logical.y,
-                        "width": d.logical.width,
-                        "height": d.logical.height,
-                        "scale": d.scale,
+        finish(
+            async {
+                let request = Request::ListDisplays;
+                let displays = match self.call(agent(&peer, "list_displays"), request).await? {
+                    Reply::Displays(d) => d.displays,
+                    other => return Err(unexpected(other)),
+                };
+                let displays: Vec<_> = displays
+                    .into_iter()
+                    .map(|d| {
+                        json!({
+                            "name": d.name,
+                            "x": d.logical.x,
+                            "y": d.logical.y,
+                            "width": d.logical.width,
+                            "height": d.logical.height,
+                            "scale": d.scale,
+                        })
                     })
-                })
-                .collect();
-            Ok(CallToolResult::success(vec![json_block(json!({"displays": displays}))]))
-        }
-        .await)
+                    .collect();
+                Ok(CallToolResult::success(vec![json_block(json!({"displays": displays}))]))
+            }
+            .await,
+        )
     }
 
     #[tool(description = "List recent screenshots and recordings, newest first, with id, kind, path, \
@@ -411,23 +420,25 @@ impl Pinakin {
         peer: Peer<RoleServer>,
         Parameters(p): Parameters<ListCapturesParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        finish(async {
-            let args = ListArgs {
-                limit: p.limit.map(|l| l as usize),
-                kind: p.kind.map(|k| match k {
-                    Kind::Screenshot => CaptureKind::Screenshot,
-                    Kind::Recording => CaptureKind::Recording,
-                }),
-            };
-            let request = Request::ListCaptures(args);
-            match self.call(agent(&peer, "list_captures"), request).await? {
-                Reply::Captures(c) => {
-                    Ok(CallToolResult::success(vec![json_block(json!({"captures": c.captures}))]))
+        finish(
+            async {
+                let args = ListArgs {
+                    limit: p.limit.map(|l| l as usize),
+                    kind: p.kind.map(|k| match k {
+                        Kind::Screenshot => CaptureKind::Screenshot,
+                        Kind::Recording => CaptureKind::Recording,
+                    }),
+                };
+                let request = Request::ListCaptures(args);
+                match self.call(agent(&peer, "list_captures"), request).await? {
+                    Reply::Captures(c) => {
+                        Ok(CallToolResult::success(vec![json_block(json!({"captures": c.captures}))]))
+                    }
+                    other => Err(unexpected(other)),
                 }
-                other => Err(unexpected(other)),
             }
-        }
-        .await)
+            .await,
+        )
     }
 }
 

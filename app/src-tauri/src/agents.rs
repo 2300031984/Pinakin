@@ -40,7 +40,8 @@ pub struct Agent {
 /// `PATH`, plus `~/.local/bin` and `~/.cargo/bin`: an app started by the
 /// compositor often has a shorter `PATH` than a terminal.
 pub fn search_path() -> Option<std::ffi::OsString> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> =
+        std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(home) = dirs::home_dir() {
         for extra in [home.join(".local/bin"), home.join(".cargo/bin")] {
             if !dirs.contains(&extra) {
@@ -127,7 +128,10 @@ fn parse(text: &str) -> Result<DocumentMut> {
 }
 
 pub fn codex_connected(text: &str) -> bool {
-    parse(text).ok().and_then(|doc| doc.get("mcp_servers").and_then(|s| s.get(SERVER_NAME)).map(drop)).is_some()
+    parse(text)
+        .ok()
+        .and_then(|doc| doc.get("mcp_servers").and_then(|s| s.get(SERVER_NAME)).map(drop))
+        .is_some()
 }
 
 /// Codex's config with Pinakin's server added, or replaced.
@@ -181,11 +185,8 @@ pub fn set_codex(path: &Path, pinakin: &str, connect: bool) -> Result<()> {
 
 /// Runs `claude` with `args`, returning whether it succeeded and its output.
 async fn run_claude(claude: &Path, args: &[String]) -> Result<(bool, String)> {
-    let child = tokio::process::Command::new(claude)
-        .args(args)
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output();
+    let child =
+        tokio::process::Command::new(claude).args(args).stdin(Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(CLAUDE_TIMEOUT, child)
         .await
         .map_err(|_| UiError::new("agent_timeout", "the claude command did not finish within 30 s"))?
@@ -244,7 +245,10 @@ mod tests {
             claude_snippet("/opt/my apps/pinakin"),
             "claude mcp add --scope user pinakin -- '/opt/my apps/pinakin' mcp"
         );
-        assert_eq!(codex_snippet("pinakin"), "[mcp_servers.pinakin]\ncommand = \"pinakin\"\nargs = [\"mcp\"]");
+        assert_eq!(
+            codex_snippet("pinakin"),
+            "[mcp_servers.pinakin]\ncommand = \"pinakin\"\nargs = [\"mcp\"]"
+        );
         let json: serde_json::Value = serde_json::from_str(&generic_snippet("pinakin")).unwrap();
         assert_eq!(json["mcpServers"]["pinakin"]["args"][0], "mcp");
     }
@@ -255,9 +259,15 @@ mod tests {
         assert!(!codex_connected(before));
         let connected = codex_connect(before, "/usr/bin/pinakin").unwrap();
         assert!(connected.starts_with(before), "{connected}");
-        assert!(connected.contains("[mcp_servers.pinakin]\ncommand = \"/usr/bin/pinakin\"\nargs = [\"mcp\"]"));
+        assert!(
+            connected.contains("[mcp_servers.pinakin]\ncommand = \"/usr/bin/pinakin\"\nargs = [\"mcp\"]")
+        );
         assert!(codex_connected(&connected));
-        assert_eq!(codex_connect(&connected, "/usr/bin/pinakin").unwrap(), connected, "connecting twice changes nothing");
+        assert_eq!(
+            codex_connect(&connected, "/usr/bin/pinakin").unwrap(),
+            connected,
+            "connecting twice changes nothing"
+        );
 
         let removed = codex_disconnect(&connected).unwrap();
         assert!(!codex_connected(&removed));

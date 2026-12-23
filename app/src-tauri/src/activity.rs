@@ -182,7 +182,10 @@ mod tests {
 
     #[test]
     fn arguments_read_like_sentences() {
-        assert_eq!(describe_args("record_start", &json!({"display": "eDP-1", "fps": 30})), "display eDP-1, 30 fps");
+        assert_eq!(
+            describe_args("record_start", &json!({"display": "eDP-1", "fps": 30})),
+            "display eDP-1, 30 fps"
+        );
         assert_eq!(
             describe_args("extract_frames", &json!({"path": "/v/pinakin-2.mp4", "timestamps": [2, 10.5]})),
             "pinakin-2.mp4, at 2, 10.5 s"
@@ -197,7 +200,9 @@ mod tests {
         assert_eq!(describe_result(&json!({"frames": 3})), "3 frames");
         assert_eq!(describe_result(&json!({"displays": ["eDP-1", "HDMI-A-1"]})), "eDP-1, HDMI-A-1");
         assert_eq!(
-            describe_result(&json!({"id": "x", "path": "/v/pinakin-2.mp4", "duration_secs": 41.6, "size_bytes": 1})),
+            describe_result(
+                &json!({"id": "x", "path": "/v/pinakin-2.mp4", "duration_secs": 41.6, "size_bytes": 1})
+            ),
             "pinakin-2.mp4 (42 s)"
         );
         assert_eq!(describe_result(&json!({"on": false, "stopped": null})), "private mode off");

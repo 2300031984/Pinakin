@@ -131,7 +131,8 @@ pub async fn thumbnail(app: AppHandle, path: PathBuf) -> Result<PathBuf> {
     blocking(move || {
         let state = handle.state::<AppState>();
         let file = gallery::owned(&path, &config(&state)?)?;
-        let dir = state.thumbs_dir.as_deref().ok_or_else(|| UiError::new("no_cache_dir", "no cache folder"))?;
+        let dir =
+            state.thumbs_dir.as_deref().ok_or_else(|| UiError::new("no_cache_dir", "no cache folder"))?;
         thumbs::thumbnail(dir, &file)
     })
     .await
@@ -241,7 +242,8 @@ pub fn approvals(state: AppS<'_>) -> Vec<Approval> {
 /// Forgets an agent's approval, so Pinakin asks again next time.
 #[tauri::command]
 pub fn revoke(state: AppS<'_>, client: String) -> Result<Vec<Approval>> {
-    let path = state.approvals_path.as_deref().ok_or_else(|| UiError::new("no_state_dir", "no state folder"))?;
+    let path =
+        state.approvals_path.as_deref().ok_or_else(|| UiError::new("no_state_dir", "no state folder"))?;
     pinakin_daemon::approval::forget(path, &client)
         .map_err(|e| UiError::io(format!("saving {}", path.display()), e))?;
     Ok(approvals(state))
@@ -324,7 +326,9 @@ pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
         let found = shortcuts::scan_niri(&config_path);
         shortcuts::annotate(&mut binds, &found);
         let included = std::fs::read_to_string(&config_path)
-            .map(|t| t.lines().any(|l| l.trim_start().starts_with("include") && l.contains(shortcuts::NIRI_FILE)))
+            .map(|t| {
+                t.lines().any(|l| l.trim_start().starts_with("include") && l.contains(shortcuts::NIRI_FILE))
+            })
             .unwrap_or(false);
         niri = Some(NiriSetup {
             file: pinakin_app::contract_home(&file),
@@ -341,14 +345,18 @@ pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
 #[tauri::command]
 pub fn save_niri_binds(state: AppS<'_>) -> Result<String> {
     let binds = shortcuts::binds(&config(&state)?.hotkeys);
-    let (_, file) = niri_file().ok_or_else(|| UiError::new("shortcuts", "couldn't find niri's config folder"))?;
+    let (_, file) =
+        niri_file().ok_or_else(|| UiError::new("shortcuts", "couldn't find niri's config folder"))?;
     if let Ok(old) = std::fs::read_to_string(&file)
         && !old.starts_with(shortcuts::NIRI_HEADER)
     {
-        return Err(UiError::new("shortcuts", format!(
-            "{} exists and wasn't written by Pinakin, so it was left alone",
-            pinakin_app::contract_home(&file)
-        )));
+        return Err(UiError::new(
+            "shortcuts",
+            format!(
+                "{} exists and wasn't written by Pinakin, so it was left alone",
+                pinakin_app::contract_home(&file)
+            ),
+        ));
     }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| UiError::new("io", e.to_string()))?;

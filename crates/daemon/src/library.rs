@@ -7,8 +7,8 @@ use pinakin_core::Config;
 use pinakin_core::captures;
 
 use crate::protocol::{
-    CaptureList, DEFAULT_FRAME_EDGE, DEFAULT_LIST_LIMIT, DisplayList, ErrorReply, FrameData,
-    FrameList, FramesArgs, ListArgs, MAX_FRAMES, MAX_LIST_LIMIT,
+    CaptureList, DEFAULT_FRAME_EDGE, DEFAULT_LIST_LIMIT, DisplayList, ErrorReply, FrameData, FrameList,
+    FramesArgs, ListArgs, MAX_FRAMES, MAX_LIST_LIMIT,
 };
 use crate::server::State;
 
@@ -50,14 +50,9 @@ fn inside(path: &Path, dir: &Path) -> Result<std::path::PathBuf, ErrorReply> {
         )
     };
     let dir = dir.canonicalize().map_err(|_| not_allowed())?;
-    let path = path.canonicalize().map_err(|e| {
-        ErrorReply::new("not_found", format!("{}: {e}", path.display()))
-    })?;
-    if path.starts_with(&dir) && path.is_file() {
-        Ok(path)
-    } else {
-        Err(not_allowed())
-    }
+    let path =
+        path.canonicalize().map_err(|e| ErrorReply::new("not_found", format!("{}: {e}", path.display())))?;
+    if path.starts_with(&dir) && path.is_file() { Ok(path) } else { Err(not_allowed()) }
 }
 
 pub(crate) async fn extract_frames(args: FramesArgs, state: &State) -> Result<FrameList, ErrorReply> {
@@ -73,11 +68,10 @@ pub(crate) async fn extract_frames(args: FramesArgs, state: &State) -> Result<Fr
     let path = inside(&args.path, &config.output.video_dir)?;
 
     let timestamps = args.timestamps;
-    let frames = tokio::task::spawn_blocking(move || {
-        pinakin_core::frames::extract(&path, &timestamps, max_edge)
-    })
-    .await
-    .map_err(internal)??;
+    let frames =
+        tokio::task::spawn_blocking(move || pinakin_core::frames::extract(&path, &timestamps, max_edge))
+            .await
+            .map_err(internal)??;
     let engine = base64::engine::general_purpose::STANDARD;
     Ok(FrameList {
         frames: frames

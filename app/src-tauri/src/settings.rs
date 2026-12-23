@@ -8,8 +8,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pinakin_core::config::{AgentApproval, Config};
 use pinakin_core::ImageFormat;
+use pinakin_core::config::{AgentApproval, Config};
 use serde::Serialize;
 use serde_json::Value;
 use toml_edit::{DocumentMut, Item, Table};
@@ -70,9 +70,8 @@ fn read(path: &Path) -> Result<String> {
 }
 
 fn parse_doc(text: &str, path: &Path) -> Result<DocumentMut> {
-    text.parse().map_err(|e| {
-        UiError::new("config_invalid", format!("{} is not valid TOML: {e}", path.display()))
-    })
+    text.parse()
+        .map_err(|e| UiError::new("config_invalid", format!("{} is not valid TOML: {e}", path.display())))
 }
 
 fn string(key: &str, value: &Value) -> Result<String> {

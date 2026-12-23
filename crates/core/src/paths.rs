@@ -20,9 +20,7 @@ pub fn default_screenshot_dir() -> Result<PathBuf> {
     if let Some(pictures) = dirs::picture_dir() {
         return Ok(pictures.join(APP_DIR));
     }
-    dirs::home_dir()
-        .map(|home| home.join("Pictures").join(APP_DIR))
-        .ok_or(Error::NoOutputDir)
+    dirs::home_dir().map(|home| home.join("Pictures").join(APP_DIR)).ok_or(Error::NoOutputDir)
 }
 
 /// Default folder for recordings: `$XDG_VIDEOS_DIR/Pinakin`, falling back to
@@ -31,9 +29,7 @@ pub fn default_video_dir() -> Result<PathBuf> {
     if let Some(videos) = dirs::video_dir() {
         return Ok(videos.join(APP_DIR));
     }
-    dirs::home_dir()
-        .map(|home| home.join("Videos").join(APP_DIR))
-        .ok_or(Error::NoOutputDir)
+    dirs::home_dir().map(|home| home.join("Videos").join(APP_DIR)).ok_or(Error::NoOutputDir)
 }
 
 /// Expands a leading `~` or `~/` to the home directory.
@@ -56,18 +52,13 @@ pub fn expand_tilde(raw: &str) -> Result<PathBuf> {
 /// `n` is the collision counter: 0 gives the plain name, 2 and up append `-n`.
 pub fn timestamped_name(ts: &DateTime<Local>, ext: &str, n: u32) -> String {
     let stamp = ts.format("%Y-%m-%d_%H-%M-%S");
-    if n == 0 {
-        format!("{FILE_PREFIX}-{stamp}.{ext}")
-    } else {
-        format!("{FILE_PREFIX}-{stamp}-{n}.{ext}")
-    }
+    if n == 0 { format!("{FILE_PREFIX}-{stamp}.{ext}") } else { format!("{FILE_PREFIX}-{stamp}-{n}.{ext}") }
 }
 
 /// Creates `dir` if needed, then atomically creates a new, empty file in it
 /// with a timestamped name that does not collide with an existing file.
 pub fn create_unique_file(dir: &Path, ts: &DateTime<Local>, ext: &str) -> Result<(PathBuf, File)> {
-    fs::create_dir_all(dir)
-        .map_err(|e| Error::io(format!("creating {}", dir.display()), e))?;
+    fs::create_dir_all(dir).map_err(|e| Error::io(format!("creating {}", dir.display()), e))?;
 
     for n in std::iter::once(0).chain(2..=MAX_SUFFIX) {
         let path = dir.join(timestamped_name(ts, ext, n));
@@ -77,10 +68,7 @@ pub fn create_unique_file(dir: &Path, ts: &DateTime<Local>, ext: &str) -> Result
             Err(e) => return Err(Error::io(format!("creating {}", path.display()), e)),
         }
     }
-    Err(Error::io(
-        format!("no free file name in {}", dir.display()),
-        ErrorKind::AlreadyExists.into(),
-    ))
+    Err(Error::io(format!("no free file name in {}", dir.display()), ErrorKind::AlreadyExists.into()))
 }
 
 #[cfg(test)]

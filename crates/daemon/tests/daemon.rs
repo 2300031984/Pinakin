@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use pinakin_core::{Capture, Display, ImageFormat, Rect};
 use pinakin_daemon::client;
 use pinakin_daemon::protocol::{
-    ActiveRecording, RecordArgs, Reply, Request, Response, SavedRecording, ScreenshotArgs, Status,
-    StopArgs,
+    ActiveRecording, RecordArgs, Reply, Request, Response, SavedRecording, ScreenshotArgs, Status, StopArgs,
 };
 use pinakin_daemon::recording::VideoSource;
 use pinakin_daemon::server::{self, Options, Started};
@@ -208,8 +207,7 @@ async fn concurrent_clients_do_not_conflict() {
     let bus = PrivateBus::start();
     let portal_dir = tempfile::tempdir().unwrap();
     let portal =
-        MockPortal::start_with_delay(&bus, FULL, portal_dir.path(), Duration::from_millis(150))
-            .await;
+        MockPortal::start_with_delay(&bus, FULL, portal_dir.path(), Duration::from_millis(150)).await;
     let daemon = Arc::new(TestDaemon::start(&bus, two_displays(), TIMEOUT).await);
 
     let mut shots = Vec::new();
@@ -259,10 +257,7 @@ async fn concurrent_clients_do_not_conflict() {
 async fn display_capture_is_cropped_to_that_monitor() {
     let (_bus, _portal, daemon, _p) = setup(FULL).await;
 
-    let cap = daemon
-        .shot(ScreenshotArgs { display: Some("B".into()), ..Default::default() })
-        .await
-        .unwrap();
+    let cap = daemon.shot(ScreenshotArgs { display: Some("B".into()), ..Default::default() }).await.unwrap();
 
     let img = image::open(&cap.path).unwrap().to_rgb8();
     assert_eq!(img.dimensions(), (200, 200));
@@ -394,10 +389,7 @@ async fn config_changes_apply_without_restart() {
     let other = daemon.shots.with_file_name("other");
     std::fs::write(
         &daemon.config_path,
-        format!(
-            "[output]\nscreenshot_dir = \"{}\"\nscreenshot_format = \"jpeg\"\n",
-            other.display()
-        ),
+        format!("[output]\nscreenshot_dir = \"{}\"\nscreenshot_format = \"jpeg\"\n", other.display()),
     )
     .unwrap();
     let second = daemon.shot(ScreenshotArgs::default()).await.unwrap();
@@ -530,7 +522,11 @@ fn assert_plays(path: &Path, secs: f64, fps: u32) -> Probe {
     assert!((p.duration - secs).abs() < 0.35, "file lasts {} s, expected {secs} s: {p:?}", p.duration);
     let expected = secs * f64::from(fps);
     let frames = p.frames as f64;
-    assert!((frames - expected).abs() <= expected * 0.1 + 2.0, "{} frames, expected ~{expected}: {p:?}", p.frames);
+    assert!(
+        (frames - expected).abs() <= expected * 0.1 + 2.0,
+        "{} frames, expected ~{expected}: {p:?}",
+        p.frames
+    );
     p
 }
 
@@ -560,10 +556,7 @@ async fn recording_plays_back_at_the_right_speed() {
     let p = assert_plays(&saved.path, saved.duration_secs, 30);
     assert_eq!((p.width, p.height), (320, 200));
     assert!(daemon.status().await.recordings.is_empty());
-    assert_eq!(
-        portal.cast_calls(),
-        vec!["CreateSession", "SelectSources", "Start", "OpenPipeWireRemote"]
-    );
+    assert_eq!(portal.cast_calls(), vec!["CreateSession", "SelectSources", "Start", "OpenPipeWireRemote"]);
     assert_eq!(portal.closed_sessions(), 1, "the session is closed after stopping");
     daemon.stop().await;
 }

@@ -115,12 +115,7 @@ pub fn desktop_bounds(displays: &[Display]) -> Option<Rect> {
         right = right.max(d.logical.right());
         bottom = bottom.max(d.logical.bottom());
     }
-    Some(Rect {
-        x: left as i32,
-        y: top as i32,
-        width: (right - left) as u32,
-        height: (bottom - top) as u32,
-    })
+    Some(Rect { x: left as i32, y: top as i32, width: (right - left) as u32, height: (bottom - top) as u32 })
 }
 
 /// Resolves a [`Target`] against the display layout. `Full` needs no crop.
@@ -138,18 +133,13 @@ pub fn resolve_target(target: &Target, displays: &[Display]) -> Result<Option<Cr
                 .find(|d| &d.name == name)
                 .ok_or_else(|| {
                     let known: Vec<&str> = displays.iter().map(|d| d.name.as_str()).collect();
-                    Error::NoDisplay(format!(
-                        "no display named {name:?}; available: {}",
-                        known.join(", ")
-                    ))
+                    Error::NoDisplay(format!("no display named {name:?}; available: {}", known.join(", ")))
                 })?
                 .logical
         }
         Target::Region(rect) => {
             if !bounds.contains(rect) {
-                return Err(Error::InvalidRegion(format!(
-                    "{rect} is outside the desktop {bounds}"
-                )));
+                return Err(Error::InvalidRegion(format!("{rect} is outside the desktop {bounds}")));
             }
             *rect
         }
@@ -162,9 +152,7 @@ pub fn resolve_target(target: &Target, displays: &[Display]) -> Result<Option<Cr
 pub fn to_pixels(crop: &Crop, img_w: u32, img_h: u32) -> Result<PixelRect> {
     let Crop { target, bounds } = crop;
     if !bounds.contains(target) {
-        return Err(Error::InvalidRegion(format!(
-            "{target} is outside the desktop {bounds}"
-        )));
+        return Err(Error::InvalidRegion(format!("{target} is outside the desktop {bounds}")));
     }
     let fx = f64::from(img_w) / f64::from(bounds.width);
     let fy = f64::from(img_h) / f64::from(bounds.height);
@@ -209,10 +197,7 @@ mod tests {
 
     #[test]
     fn bounds_cover_all_displays() {
-        let ds = [
-            display("A", rect(0, 0, 1920, 1080), 1.0),
-            display("B", rect(-1280, 200, 1280, 1024), 1.0),
-        ];
+        let ds = [display("A", rect(0, 0, 1920, 1080), 1.0), display("B", rect(-1280, 200, 1280, 1024), 1.0)];
         assert_eq!(desktop_bounds(&ds), Some(rect(-1280, 0, 3200, 1224)));
         assert_eq!(desktop_bounds(&[]), None);
     }
@@ -224,10 +209,8 @@ mod tests {
 
     #[test]
     fn display_target_resolves_by_name() {
-        let ds = [
-            display("eDP-1", rect(0, 0, 1920, 1080), 1.0),
-            display("DP-2", rect(1920, 0, 2560, 1440), 1.0),
-        ];
+        let ds =
+            [display("eDP-1", rect(0, 0, 1920, 1080), 1.0), display("DP-2", rect(1920, 0, 2560, 1440), 1.0)];
         let crop = resolve_target(&Target::Display("DP-2".into()), &ds).unwrap().unwrap();
         assert_eq!(crop.target, rect(1920, 0, 2560, 1440));
         assert_eq!(crop.bounds, rect(0, 0, 4480, 1440));
@@ -257,28 +240,19 @@ mod tests {
     #[test]
     fn pixels_at_scale_one() {
         let crop = Crop { target: rect(10, 20, 30, 40), bounds: rect(0, 0, 100, 100) };
-        assert_eq!(
-            to_pixels(&crop, 100, 100).unwrap(),
-            PixelRect { x: 10, y: 20, width: 30, height: 40 }
-        );
+        assert_eq!(to_pixels(&crop, 100, 100).unwrap(), PixelRect { x: 10, y: 20, width: 30, height: 40 });
     }
 
     #[test]
     fn pixels_scale_with_image_size() {
         // A 2x image of a 100x50 logical desktop.
         let crop = Crop { target: rect(50, 0, 50, 50), bounds: rect(0, 0, 100, 50) };
-        assert_eq!(
-            to_pixels(&crop, 200, 100).unwrap(),
-            PixelRect { x: 100, y: 0, width: 100, height: 100 }
-        );
+        assert_eq!(to_pixels(&crop, 200, 100).unwrap(), PixelRect { x: 100, y: 0, width: 100, height: 100 });
     }
 
     #[test]
     fn pixels_account_for_negative_origin() {
         let crop = Crop { target: rect(-100, 0, 100, 100), bounds: rect(-100, 0, 300, 100) };
-        assert_eq!(
-            to_pixels(&crop, 300, 100).unwrap(),
-            PixelRect { x: 0, y: 0, width: 100, height: 100 }
-        );
+        assert_eq!(to_pixels(&crop, 300, 100).unwrap(), PixelRect { x: 0, y: 0, width: 100, height: 100 });
     }
 }

@@ -30,9 +30,7 @@ pub type Results = HashMap<String, OwnedValue>;
 
 /// Connects to the user's session bus.
 pub async fn session_bus() -> Result<Connection> {
-    Connection::session()
-        .await
-        .map_err(|e| Error::NoSessionBus(e.to_string()))
+    Connection::session().await.map_err(|e| Error::NoSessionBus(e.to_string()))
 }
 
 /// Request object path the portal will use for `token` from this connection.
@@ -44,11 +42,7 @@ pub fn request_path(unique_name: &str, token: &str) -> String {
 /// A fresh token, valid as an object path element.
 pub(crate) fn new_token() -> String {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
-    format!(
-        "pinakin_{}_{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    )
+    format!("pinakin_{}_{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Makes one portal request and waits for its `Response`.
@@ -79,12 +73,7 @@ where
     }
 }
 
-async fn await_response<F, Fut>(
-    conn: &Connection,
-    token: String,
-    expected: &str,
-    call: F,
-) -> Result<Results>
+async fn await_response<F, Fut>(conn: &Connection, token: String, expected: &str, call: F) -> Result<Results>
 where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<OwnedObjectPath>>,
@@ -92,10 +81,8 @@ where
     let request = zbus::Proxy::new(conn, PORTAL_BUS_NAME, expected, REQUEST_INTERFACE)
         .await
         .map_err(|e| Error::PortalProtocol(e.to_string()))?;
-    let mut responses = request
-        .receive_signal("Response")
-        .await
-        .map_err(|e| Error::PortalProtocol(e.to_string()))?;
+    let mut responses =
+        request.receive_signal("Response").await.map_err(|e| Error::PortalProtocol(e.to_string()))?;
 
     let handle = call(token).await?;
     if handle.as_str() != expected {
@@ -106,14 +93,9 @@ where
         )));
     }
 
-    let msg = responses
-        .next()
-        .await
-        .ok_or_else(|| Error::PortalProtocol("response stream ended".into()))?;
-    let (code, results): (u32, Results) = msg
-        .body()
-        .deserialize()
-        .map_err(|e| Error::PortalProtocol(e.to_string()))?;
+    let msg = responses.next().await.ok_or_else(|| Error::PortalProtocol("response stream ended".into()))?;
+    let (code, results): (u32, Results) =
+        msg.body().deserialize().map_err(|e| Error::PortalProtocol(e.to_string()))?;
 
     tracing::debug!(code, request = %expected, "portal responded");
     match code {
@@ -162,9 +144,7 @@ pub async fn screenshot_uri(conn: &Connection, timeout: Duration) -> Result<Stri
     })
     .await?;
 
-    let uri = results
-        .get("uri")
-        .ok_or_else(|| Error::PortalProtocol("response has no uri".into()))?;
+    let uri = results.get("uri").ok_or_else(|| Error::PortalProtocol("response has no uri".into()))?;
     <&str>::try_from(uri)
         .map(str::to_owned)
         .map_err(|e| Error::PortalProtocol(format!("uri is not a string: {e}")))

@@ -142,8 +142,7 @@ async fn concurrent_shots_share_one_daemon() {
     let bus = PrivateBus::start();
     let portal_dir = tempfile::tempdir().unwrap();
     let portal =
-        MockPortal::start_with_delay(&bus, FULL, portal_dir.path(), Duration::from_millis(100))
-            .await;
+        MockPortal::start_with_delay(&bus, FULL, portal_dir.path(), Duration::from_millis(100)).await;
     let env = Env::new(&bus);
 
     let (a, b, c) = tokio::join!(env.shot(&[]), env.shot(&[]), env.shot(&["--format", "jpeg"]));
@@ -240,12 +239,7 @@ async fn daemon_that_cannot_start_gives_daemon_unavailable() {
     std::fs::write(&blocker, b"").unwrap();
 
     let started = Instant::now();
-    let out = env
-        .command(&["shot"])
-        .env("XDG_RUNTIME_DIR", &blocker)
-        .output()
-        .await
-        .unwrap();
+    let out = env.command(&["shot"]).env("XDG_RUNTIME_DIR", &blocker).output().await.unwrap();
 
     assert!(!out.status.success());
     assert!(stderr(&out).contains("[daemon_unavailable]"), "{}", stderr(&out));

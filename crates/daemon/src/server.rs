@@ -19,8 +19,8 @@ use tokio::sync::Mutex;
 use crate::approval::Approvals;
 use crate::audit::{self, AuditLog};
 use crate::protocol::{
-    Activity, ActivityKind, Client, Envelope, ErrorReply, MAX_REQUEST_BYTES, PrivateArgs,
-    PrivateState, Reply, Request, Response, ScreenshotArgs, Status, StopArgs, describe_target,
+    Activity, ActivityKind, Client, Envelope, ErrorReply, MAX_REQUEST_BYTES, PrivateArgs, PrivateState,
+    Reply, Request, Response, ScreenshotArgs, Status, StopArgs, describe_target,
 };
 use crate::recording::{Recordings, VideoSource};
 use crate::{consent, library};
@@ -177,8 +177,8 @@ pub fn bind(opts: Options) -> Result<Started, StartError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(io_err(format!("removing {}", socket_path.display()))(e)),
     }
-    let listener = UnixListener::bind(&socket_path)
-        .map_err(io_err(format!("binding {}", socket_path.display())))?;
+    let listener =
+        UnixListener::bind(&socket_path).map_err(io_err(format!("binding {}", socket_path.display())))?;
     fs::set_permissions(&socket_path, Permissions::from_mode(0o600))
         .map_err(io_err(format!("securing {}", socket_path.display())))?;
 
@@ -242,10 +242,9 @@ async fn serve(stream: UnixStream, state: &State) {
     let mut line = String::new();
     let mut reader = BufReader::new(read.take(MAX_REQUEST_BYTES));
     let response = match reader.read_line(&mut line).await {
-        Ok(_) if !line.ends_with('\n') => Response::Error(ErrorReply::new(
-            "invalid_request",
-            "request must be one JSON line under 64 KiB",
-        )),
+        Ok(_) if !line.ends_with('\n') => {
+            Response::Error(ErrorReply::new("invalid_request", "request must be one JSON line under 64 KiB"))
+        }
         Ok(_) => match serde_json::from_str::<Envelope>(&line) {
             Ok(envelope) => handle(envelope, state).await,
             Err(e) => Response::Error(ErrorReply::new("invalid_request", e.to_string())),
@@ -326,8 +325,7 @@ async fn set_private(args: PrivateArgs, state: &State) -> PrivateState {
 }
 
 fn status(state: &State) -> Status {
-    let mut active: Vec<Activity> =
-        state.shots.lock().unwrap().iter().map(|(_, a)| a.clone()).collect();
+    let mut active: Vec<Activity> = state.shots.lock().unwrap().iter().map(|(_, a)| a.clone()).collect();
     active.extend(state.recordings.activity());
     Status {
         version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -390,10 +388,7 @@ async fn screenshot(
 
     let target = match (args.display, args.region) {
         (Some(_), Some(_)) => {
-            return Err(ErrorReply::new(
-                "invalid_request",
-                "pass either a display or a region, not both",
-            ));
+            return Err(ErrorReply::new("invalid_request", "pass either a display or a region, not both"));
         }
         (Some(name), None) => Target::Display(name),
         (None, Some(rect)) => Target::Region(rect),

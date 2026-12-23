@@ -47,9 +47,7 @@ fn mime_of(format: ImageFormat) -> Option<&'static str> {
 /// `budget` bytes (unless that is impossible even at [`MIN_EDGE`]).
 pub fn prepare(bytes: Vec<u8>, budget: usize) -> Result<Prepared, String> {
     let encode = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    let reader = ImageReader::new(Cursor::new(&bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
+    let reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let format = reader.format().ok_or("not an image")?;
     let (width, height) = reader.into_dimensions().map_err(|e| e.to_string())?;
     if let Some(mime) = mime_of(format)

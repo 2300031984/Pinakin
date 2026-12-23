@@ -75,8 +75,7 @@ pub struct Output {
 impl Default for Output {
     fn default() -> Self {
         Output {
-            screenshot_dir: paths::default_screenshot_dir()
-                .unwrap_or_else(|_| PathBuf::from("Pinakin")),
+            screenshot_dir: paths::default_screenshot_dir().unwrap_or_else(|_| PathBuf::from("Pinakin")),
             video_dir: paths::default_video_dir().unwrap_or_else(|_| PathBuf::from("Pinakin")),
             screenshot_format: ImageFormat::Png,
         }
@@ -154,10 +153,8 @@ impl Config {
     }
 
     pub fn parse(text: &str, path: &Path) -> Result<Config> {
-        toml::from_str(text).map_err(|e| Error::ConfigInvalid {
-            path: path.to_owned(),
-            message: e.message().to_owned(),
-        })
+        toml::from_str(text)
+            .map_err(|e| Error::ConfigInvalid { path: path.to_owned(), message: e.message().to_owned() })
     }
 
     /// Loads `path`. A missing file gives the defaults.

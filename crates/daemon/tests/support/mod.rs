@@ -57,9 +57,7 @@ impl PrivateBus {
             .spawn()
             .expect("dbus-daemon must be installed to run integration tests");
         let mut address = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut address).unwrap();
         let address = address.trim().to_owned();
         assert!(!address.is_empty(), "dbus-daemon printed no address");
         PrivateBus { child, address, _dir: dir }
@@ -180,10 +178,7 @@ impl MockScreenshot {
 #[derive(Debug, Clone)]
 pub enum Cast {
     /// Share one monitor stream with these properties.
-    Share {
-        position: Option<(i32, i32)>,
-        size: Option<(i32, i32)>,
-    },
+    Share { position: Option<(i32, i32)>, size: Option<(i32, i32)> },
     /// Answer `Start` with this non-zero code (1 = cancelled, 2 = other).
     Code(u32),
     /// Never answer `Start`, like a picker nobody uses.
@@ -385,12 +380,7 @@ impl MockPortal {
     }
 
     /// Like [`MockPortal::start`], answering each request after `delay`.
-    pub async fn start_with_delay(
-        bus: &PrivateBus,
-        reply: Reply,
-        out_dir: &Path,
-        delay: Duration,
-    ) -> Self {
+    pub async fn start_with_delay(bus: &PrivateBus, reply: Reply, out_dir: &Path, delay: Duration) -> Self {
         Self::start_full(bus, reply, Cast::monitor(0, 0, 320, 200), out_dir, delay).await
     }
 
@@ -441,7 +431,13 @@ impl MockPortal {
         for path in sessions {
             let details: HashMap<&str, Value<'_>> = HashMap::new();
             self.conn
-                .emit_signal(None::<&str>, path.as_str(), "org.freedesktop.portal.Session", "Closed", &(details,))
+                .emit_signal(
+                    None::<&str>,
+                    path.as_str(),
+                    "org.freedesktop.portal.Session",
+                    "Closed",
+                    &(details,),
+                )
                 .await
                 .unwrap();
         }
@@ -537,14 +533,18 @@ impl MockNotify {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(20)).await;
             let emit = async |name: &str, body: &(u32, &str)| {
-                conn.emit_signal(None::<&str>, NOTIFY_PATH, NOTIFY_INTERFACE, name, body)
-                    .await
-                    .unwrap();
+                conn.emit_signal(None::<&str>, NOTIFY_PATH, NOTIFY_INTERFACE, name, body).await.unwrap();
             };
             let closed = async |reason: u32| {
-                conn.emit_signal(None::<&str>, NOTIFY_PATH, NOTIFY_INTERFACE, "NotificationClosed", &(id, reason))
-                    .await
-                    .unwrap();
+                conn.emit_signal(
+                    None::<&str>,
+                    NOTIFY_PATH,
+                    NOTIFY_INTERFACE,
+                    "NotificationClosed",
+                    &(id, reason),
+                )
+                .await
+                .unwrap();
             };
             match answer {
                 Answer::Allow => {

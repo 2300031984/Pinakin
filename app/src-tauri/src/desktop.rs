@@ -70,7 +70,10 @@ pub async fn show_in_folder(path: &Path) -> Result<()> {
 }
 
 /// Runs `f` on the GTK main thread and returns its result.
-async fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+async fn on_main<T: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let _ = tx.send(f());

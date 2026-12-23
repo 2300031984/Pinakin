@@ -5,8 +5,8 @@
 
 use std::fs::{self, DirBuilder, File};
 use std::io::BufWriter;
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -43,11 +43,8 @@ fn fnv(parts: &[&[u8]]) -> u64 {
 pub fn cache_path(dir: &Path, file: &Path) -> Result<PathBuf> {
     let meta = fs::metadata(file).map_err(|e| UiError::io(file.display(), e))?;
     let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();
-    let key = fnv(&[
-        file.as_os_str().as_bytes(),
-        &meta.len().to_le_bytes(),
-        &modified.as_nanos().to_le_bytes(),
-    ]);
+    let key =
+        fnv(&[file.as_os_str().as_bytes(), &meta.len().to_le_bytes(), &modified.as_nanos().to_le_bytes()]);
     Ok(dir.join(format!("{key:016x}.jpg")))
 }
 

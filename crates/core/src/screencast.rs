@@ -48,9 +48,9 @@ impl Stream {
     /// portal does not report are not checked.
     pub fn matches(&self, expected: &Rect) -> bool {
         let position_ok = self.position.is_none_or(|p| p == (expected.x, expected.y));
-        let size_ok = self
-            .size
-            .is_none_or(|s| i64::from(s.0) == i64::from(expected.width) && i64::from(s.1) == i64::from(expected.height));
+        let size_ok = self.size.is_none_or(|s| {
+            i64::from(s.0) == i64::from(expected.width) && i64::from(s.1) == i64::from(expected.height)
+        });
         position_ok && size_ok
     }
 }
@@ -157,10 +157,8 @@ async fn select_and_start(
     .await?;
 
     let stream = parse_streams(&results)?;
-    let restore_token = results
-        .get("restore_token")
-        .and_then(|v| <&str>::try_from(v).ok())
-        .map(str::to_owned);
+    let restore_token =
+        results.get("restore_token").and_then(|v| <&str>::try_from(v).ok()).map(str::to_owned);
     Ok((stream, restore_token))
 }
 
@@ -226,13 +224,9 @@ pub fn parse_streams(results: &Results) -> Result<Stream> {
 
 async fn closed_signal(conn: &Connection, handle: &OwnedObjectPath) -> Option<SignalStream<'static>> {
     let subscribe = async {
-        let proxy = zbus::Proxy::new(
-            conn,
-            PORTAL_BUS_NAME,
-            ObjectPath::from(handle.clone()),
-            SESSION_INTERFACE,
-        )
-        .await?;
+        let proxy =
+            zbus::Proxy::new(conn, PORTAL_BUS_NAME, ObjectPath::from(handle.clone()), SESSION_INTERFACE)
+                .await?;
         proxy.receive_signal("Closed").await
     };
     match subscribe.await {
@@ -256,9 +250,7 @@ impl Session {
                 .map_err(|e| Error::PortalUnavailable(e.to_string()))?;
             Ok(OwnedFd::from(fd))
         };
-        tokio::time::timeout(timeout, call)
-            .await
-            .map_err(|_| Error::PortalTimeout(timeout.as_secs()))?
+        tokio::time::timeout(timeout, call).await.map_err(|_| Error::PortalTimeout(timeout.as_secs()))?
     }
 
     /// Resolves when the portal or compositor closes the session. Never
@@ -334,12 +326,8 @@ impl TokenStore {
         let dir = self.path.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(dir)?;
         let tmp = self.path.with_extension("json.tmp");
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut file =
+            fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         file.write_all(serde_json::to_string_pretty(tokens)?.as_bytes())?;
         file.sync_all()?;

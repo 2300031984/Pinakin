@@ -35,9 +35,7 @@ impl Daemon {
     }
 
     fn socket(&self) -> Result<&Path> {
-        self.socket
-            .as_deref()
-            .ok_or_else(|| UiError::new("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))
+        self.socket.as_deref().ok_or_else(|| UiError::new("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))
     }
 
     fn spawn(&self) -> io::Result<()> {

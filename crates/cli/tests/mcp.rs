@@ -91,13 +91,11 @@ async fn agent_screenshot_over_stdio_starts_the_daemon() {
     let bus = PrivateBus::start();
     let portal_dir = tempfile::tempdir().unwrap();
     let _portal =
-        MockPortal::start(&bus, Reply::Success { width: 320, height: 200 }, portal_dir.path())
-            .await;
+        MockPortal::start(&bus, Reply::Success { width: 320, height: 200 }, portal_dir.path()).await;
     let env = Env::new(&bus);
     assert!(!env.daemon_alive());
 
-    let (transport, _) =
-        TokioChildProcess::builder(env.mcp()).stderr(Stdio::null()).spawn().unwrap();
+    let (transport, _) = TokioChildProcess::builder(env.mcp()).stderr(Stdio::null()).spawn().unwrap();
     let client = ().serve(transport).await.expect("pinakin mcp initializes");
 
     assert_eq!(client.list_all_tools().await.unwrap().len(), 8);
@@ -167,8 +165,8 @@ async fn stdout_carries_only_protocol_and_eof_ends_the_server() {
         .expect("stdout closes after EOF")
         .unwrap()
     {
-        let msg: Value = serde_json::from_str(&line)
-            .unwrap_or_else(|e| panic!("stdout line is not JSON ({e}): {line}"));
+        let msg: Value =
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("stdout line is not JSON ({e}): {line}"));
         assert_eq!(msg["jsonrpc"], "2.0", "{line}");
         replies.push(msg);
     }

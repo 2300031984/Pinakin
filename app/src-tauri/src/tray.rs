@@ -91,7 +91,11 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "shot" => Request::Screenshot(ScreenshotArgs::default()),
         "record" => {
             let recording = lock(&app.state::<AppState>().status).is_recording();
-            if recording { Request::RecordStop(StopArgs::default()) } else { Request::RecordStart(RecordArgs::default()) }
+            if recording {
+                Request::RecordStop(StopArgs::default())
+            } else {
+                Request::RecordStart(RecordArgs::default())
+            }
         }
         "private" => Request::SetPrivateMode(PrivateArgs { on: None }),
         "open" => return desktop::show_window(app),

@@ -41,10 +41,9 @@ fn approval_subject(client: &Client, request: &Request) -> Option<String> {
         }
         Request::ListCaptures(_) => "list your screenshots and recordings".to_owned(),
         Request::ExtractFrames(a) => format!("see frames of the recording {}", a.path.display()),
-        Request::Status
-        | Request::RecordStop(_)
-        | Request::ListDisplays
-        | Request::SetPrivateMode(_) => return None,
+        Request::Status | Request::RecordStop(_) | Request::ListDisplays | Request::SetPrivateMode(_) => {
+            return None;
+        }
     };
     Some(what)
 }
@@ -93,10 +92,8 @@ mod tests {
     #[test]
     fn captures_and_their_files_need_approval() {
         let agent = |tool: &str| Client::agent("claude-code", tool);
-        let shot = Request::Screenshot(ScreenshotArgs {
-            display: Some("eDP-1".into()),
-            ..Default::default()
-        });
+        let shot =
+            Request::Screenshot(ScreenshotArgs { display: Some("eDP-1".into()), ..Default::default() });
         assert_eq!(
             approval_subject(&agent("screenshot"), &shot).as_deref(),
             Some("take a screenshot of display eDP-1")
