@@ -97,10 +97,22 @@ fn parse_region(s: &str) -> Result<Rect, String> {
 }
 
 fn init_logging(verbose: bool) {
-    let default = if verbose { "debug" } else { "warn" };
+    // Under systemd, stderr goes to the journal (D90): log at info there,
+    // without colours, and without a time, which the journal adds.
+    let journal = std::env::var_os("JOURNAL_STREAM").is_some();
+    let default = match (verbose, journal) {
+        (true, _) => "debug",
+        (false, true) => "info",
+        (false, false) => "warn",
+    };
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default));
-    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+    let builder = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr);
+    if journal {
+        builder.with_ansi(false).without_time().init();
+    } else {
+        builder.init();
+    }
 }
 
 fn fail(code: &str, message: impl std::fmt::Display) -> ExitCode {
@@ -134,9 +146,10 @@ fn socket() -> Result<PathBuf, ExitCode> {
         .ok_or_else(|| fail("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))
 }
 
-/// Starts `pinakin daemon` detached from this process and its terminal.
+/// Starts `pinakin daemon`: with systemd when its unit is installed,
+/// otherwise detached from this process and its terminal (D90).
 fn spawn_daemon(verbose: bool) -> std::io::Result<()> {
-    client::spawn_daemon(&std::env::current_exe()?, verbose)
+    client::start_daemon(&std::env::current_exe()?, verbose)
 }
 
 async fn shot(args: ShotArgs, verbose: bool) -> ExitCode {

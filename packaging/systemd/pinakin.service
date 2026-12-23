@@ -1,0 +1,26 @@
+# Pinakin's daemon as a systemd user service (D90). Clients start it on
+# demand with `systemctl --user start pinakin.service` when the user manager
+# has WAYLAND_DISPLAY; its logs go to the journal:
+#
+#   journalctl --user -u pinakin
+#
+# Enabling it is optional: `systemctl --user enable pinakin.service` starts
+# it with the graphical session on compositors that start
+# graphical-session.target (niri, COSMIC, Hyprland under uwsm).
+
+[Unit]
+Description=Pinakin screen capture daemon
+Documentation=https://github.com/youngoat911/pinakin
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pinakin daemon
+Restart=on-failure
+RestartSec=2
+# A recording gets up to 10 s to finish its file when the daemon stops.
+TimeoutStopSec=20
+
+[Install]
+WantedBy=graphical-session.target

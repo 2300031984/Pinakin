@@ -40,7 +40,7 @@ impl Daemon {
 
     fn spawn(&self) -> io::Result<()> {
         match &self.exe {
-            Some(exe) => client::spawn_daemon(exe, self.verbose),
+            Some(exe) => client::start_daemon(exe, self.verbose),
             None => Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "the pinakin command is neither next to pinakin-app nor on PATH",
