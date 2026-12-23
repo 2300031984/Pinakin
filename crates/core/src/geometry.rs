@@ -119,18 +119,26 @@ pub fn desktop_bounds(displays: &[Display]) -> Option<Rect> {
 }
 
 /// Resolves a [`Target`] against the display layout. `Full` needs no crop.
-pub fn resolve_target(target: &Target, displays: &[Display]) -> Result<Option<Crop>> {
-    if *target == Target::Full {
-        return Ok(None);
-    }
-    let bounds = desktop_bounds(displays)
-        .ok_or_else(|| Error::NoDisplay("the compositor reported no displays".into()))?;
+/// Refuses a layout whose displays' scales differ or are unknown. Crops map
+/// logical coordinates onto the portal image with one scale (D21), so
+/// scoped screenshots and drawn areas (D98) need this to hold.
+pub fn check_uniform_scale(displays: &[Display]) -> Result<()> {
     // shortcut: mixed-scale layouts are unsupported, upgrade when portal pixel mapping is verified.
     if displays.iter().any(|d| !d.scale.is_finite() || d.scale <= 0.0 || d.scale != displays[0].scale) {
         return Err(Error::InvalidRegion(
             "scoped screenshots are unavailable when display scales differ or are unknown".into(),
         ));
     }
+    Ok(())
+}
+
+pub fn resolve_target(target: &Target, displays: &[Display]) -> Result<Option<Crop>> {
+    if *target == Target::Full {
+        return Ok(None);
+    }
+    let bounds = desktop_bounds(displays)
+        .ok_or_else(|| Error::NoDisplay("the compositor reported no displays".into()))?;
+    check_uniform_scale(displays)?;
     let rect = match target {
         Target::Full => unreachable!(),
         Target::Display(name) => {

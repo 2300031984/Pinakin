@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use pinakin_core::geometry::{area_to_pixels, desktop_bounds};
+use pinakin_core::geometry::{area_to_pixels, check_uniform_scale, desktop_bounds};
 use pinakin_core::{Capture, Config, Display};
 
 use crate::consent;
@@ -94,6 +94,16 @@ pub(crate) async fn freeze(client: &Client, state: &State) -> Result<Frozen, Err
     if displays.is_empty() {
         return Err(ErrorReply::new("no_display", "the compositor reported no displays"));
     }
+    // The overlay and the crop both map the frame with one scale, as scoped
+    // screenshots do, so mixed or unknown scales are refused before the portal
+    // is asked.
+    check_uniform_scale(&displays).map_err(|_| {
+        ErrorReply::new(
+            "invalid_region",
+            "selecting an area is unavailable when display scales differ or are unknown; \
+             `pinakin shot` still takes the whole screen",
+        )
+    })?;
     let dir = frozen_dir(&opts.runtime_dir);
     DirBuilder::new()
         .recursive(true)

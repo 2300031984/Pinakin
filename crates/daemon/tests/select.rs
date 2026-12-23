@@ -275,6 +275,27 @@ async fn private_mode_blocks_a_selection_before_anything_is_captured() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn mixed_or_unknown_scales_refuse_a_selection_before_anything_is_captured() {
+    let mixed = vec![
+        Display { name: "A".into(), logical: rect(0, 0, 100, 100), scale: 1.0 },
+        Display { name: "B".into(), logical: rect(100, 0, 100, 100), scale: 2.0 },
+    ];
+    let unknown = vec![Display { name: "A".into(), logical: rect(0, 0, 100, 100), scale: 0.0 }];
+    for displays in [mixed, unknown] {
+        let env = Env::with(Setup {
+            layout: (displays, Portal::Success { width: 300, height: 200 }),
+            ..Setup::default()
+        })
+        .await;
+        assert_eq!(env.freeze().await.unwrap_err(), "invalid_region");
+        assert!(env.portal.calls().is_empty(), "the portal was never asked");
+        assert_eq!(env.frozen_files(), 0);
+        assert_eq!(count(&env.portal_dir), 0);
+        env.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn private_mode_drops_an_open_selection() {
     let env = Env::start().await;
     let frozen = env.freeze().await.unwrap();
