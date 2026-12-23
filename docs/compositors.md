@@ -4,6 +4,16 @@ Pinakin captures the screen through `xdg-desktop-portal`, so each
 compositor needs its portal backend. Wayland doesn't let apps grab global
 keys, so keybinds live in the compositor's config.
 
+Pinakin needs a Wayland session. X11-only sessions are not supported. To
+check your current session, run:
+
+```sh
+printf 'Desktop: %s\nSession: %s\n' "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"
+```
+
+For example, `ubuntu:GNOME` and `wayland` indicate an Ubuntu GNOME Wayland
+session, not Hyprland, niri, or COSMIC.
+
 | Compositor | Portal backend | Portal config the compositor ships |
 | --- | --- | --- |
 | niri | `xdg-desktop-portal-gnome` | `niri-portals.conf`: `default=gnome;gtk;` |
@@ -85,9 +95,25 @@ in `hyprland.conf`.
 ## COSMIC
 
 Add the commands in Settings › Keyboard › Keyboard Shortcuts › Custom
-Shortcuts. The menu names vary between COSMIC versions. Whether COSMIC runs
+Shortcuts. The menu names vary between COSMIC versions. Check for clashes
+with your existing binds first. Whether COSMIC runs
 the tray autostart entry and imports `WAYLAND_DISPLAY` into systemd hasn't
 been checked yet (see the release checklist).
+
+## GNOME (limited testing)
+
+GNOME uses the Mutter compositor, and the `xdg-desktop-portal-gnome`
+backend. Pinakin detects GNOME in the Shortcuts page, including Ubuntu's
+`ubuntu:GNOME` desktop value. On one Ubuntu GNOME Wayland session, an
+earlier build successfully listed the display and used MCP to take a
+screenshot, record a short video, and extract a frame. That was a
+single-monitor check, not full GNOME support testing. The newer
+scoped-capture safeguards ([usage.md](usage.md#commands)) have not yet been
+tested on GNOME.
+
+For keybinds, open Settings › Shortcuts in Pinakin for the commands and
+keys, then add them in GNOME's keyboard settings as custom shortcuts. Check
+for clashes with existing shortcuts first.
 
 ## Checking the portal
 

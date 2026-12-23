@@ -44,6 +44,7 @@ refuses a tag that doesn't match:
 | `packaging/rpm/pinakin.spec` | `Version:`, and a new entry at the top of `%changelog`, ending in `- VERSION-1` |
 | `packaging/arch/PKGBUILD` | `pkgver=` |
 | `packaging/release/notes.md` | "Changes in this release", and "Known limits" against [release-checklist.md](release-checklist.md) |
+| `README.md` | the version in the status line and in every install command; the links work once the release is published |
 
 Keep `Release: 1` in the spec and `pkgrel=1` in the PKGBUILD; the .deb's
 revision follows the spec. A fix to the packages alone still gets a new
@@ -51,11 +52,11 @@ version, since a tag can't be moved once its release is published.
 
 Also check which Fedora releases are supported, at
 <https://bodhi.fedoraproject.org/releases/?state=current>. If it has
-changed, update the list in three places: the matrix in
+changed, update the list in four places: the matrix in
 `.github/workflows/packages.yml`, the list at the top of
-`packaging/release/assemble.sh`, and the table in
-[install.md](install.md). The same goes for a new Ubuntu LTS or Debian
-stable.
+`packaging/release/assemble.sh`, the table in [install.md](install.md),
+and the install commands in the README. The same goes for a new Ubuntu LTS
+or Debian stable.
 
 ## 2. Check
 

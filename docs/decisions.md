@@ -615,6 +615,36 @@ The AUR has no `pinakin`, `pinakin-bin` or `pinakin-git`, and Arch's repositorie
 ### D110. A signed apt repository: proposed, not built
 `docs/apt-repository.md` proposes one suite per Debian and Ubuntu release, made with reprepro, signed with a key used only for it, hosted as static files, and added by users as a deb822 `.sources` file whose `Signed-By` points into `/etc/apt/keyrings/`. All three releases package reprepro and have `/etc/apt/keyrings`. Nothing is built.
 
+## A shorter README (asked for on 2026-12-24)
+
+### D111. The README is for setting up; the details live in docs/
+The README now holds only what a new user needs:
+- what Pinakin is, and its status;
+- installing, in four steps: the package, the portal backend, opening the app, keybinds;
+- the main commands with their suggested keys;
+- connecting an agent;
+- a privacy summary and the known limits;
+- removing Pinakin, building from source, contributing and the licence.
+
+It went from 304 lines to about 150. Each distro's install command is the one from the release notes, in a collapsed block, so readers see only their own. The rest moved, word for word where it could:
+
+| What | Now in |
+| --- | --- |
+| The commands, capture options, the app's pages, the tray, the config file | `docs/usage.md` (new) |
+| Keybinds for each compositor, portal backends | `docs/compositors.md` (already there) |
+| The GNOME notes and the session check | `docs/compositors.md`, in a new GNOME section |
+| What the install script does, building by hand and what that needs | `docs/install.md` |
+| The install script's options | `install.sh --help` |
+| The MCP tools | `docs/mcp.md` (already there) |
+| The privacy details | `docs/privacy.md` (already there) |
+| The development commands and the code layout | `docs/CONTRIBUTING.md` (already there) |
+
+The roadmap is gone: every milestone is merged and 0.1.0 is out. The "Supported platforms" table listed the same three compositors for every distro; the install list and the status line now say this.
+
+The install commands name the version. So `packaging/check-version.sh` now also requires every release link and package name in the README to carry the current version, and `docs/releasing.md` lists the README among the files to bump.
+
+CONTRIBUTING's code map no longer says distro packages come later. It also no longer links `review.md`, which isn't in the repository.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.

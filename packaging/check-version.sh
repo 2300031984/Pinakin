@@ -6,8 +6,9 @@
 #   packaging/check-version.sh           # the files agree
 #   packaging/check-version.sh v0.1.0    # and they match the tag
 #
-# It also checks that the rpm's Release and the PKGBUILD's pkgrel agree,
-# since the .deb's revision is taken from the spec too (D103).
+# README.md's release links count too. It also checks that the rpm's
+# Release and the PKGBUILD's pkgrel agree, since the .deb's revision is
+# taken from the spec too (D103).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -43,6 +44,10 @@ check "$spec: Version" "$(sed -n 's/^Version:[[:space:]]*//p' "$spec")"
 changelog="$(sed -n '/^%changelog/,$ { /^\* / { s/.* - \([^ ]*\)$/\1/p; q } }' "$spec")"
 check "$spec: newest %changelog entry" "${changelog%-*}"
 check "packaging/arch/PKGBUILD: pkgver" "$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)"
+# README.md's install commands link to the release's files (D111): every
+# release link and package name in it must carry this version.
+check "README.md: release links" "$(grep -oE 'releases/(download|tag)/v[0-9][0-9A-Za-z.]*|pinakin[-_][0-9]+\.[0-9]+\.[0-9]+' README.md \
+  | sed -E 's#^releases/(download|tag)/v##; s#^pinakin[-_]##' | sort -u | paste -sd' ' -)"
 
 release="$(sed -n 's/^Release:[[:space:]]*\([0-9]*\).*/\1/p' "$spec")"
 check "$spec: %changelog release" "${changelog##*-}" "$release"
