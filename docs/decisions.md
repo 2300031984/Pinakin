@@ -29,7 +29,7 @@ After saving, Pinakin deletes the image the portal wrote for that request, and o
 ### D9. Errors carry a stable code
 Every error has a machine-readable code, and the CLI prints `pinakin: error [code]: message`. The codes so far are:
 
-`no_session_bus`, `portal_unavailable`, `portal_cancelled`, `portal_denied`, `portal_timeout`, `portal_protocol`, `unsupported_uri`, `no_display`, `invalid_region`, `invalid_request`, `config_invalid`, `image_error`, `no_output_dir`, `io`, `daemon_unavailable`, `daemon_protocol`, `daemon_start`, `internal`.
+`no_session_bus`, `portal_unavailable`, `portal_cancelled`, `portal_denied`, `portal_timeout`, `portal_protocol`, `unsupported_uri`, `no_display`, `invalid_region`, `invalid_request`, `config_invalid`, `image_error`, `no_output_dir`, `io`, `daemon_unavailable`, `daemon_protocol`, `daemon_start`, `internal`. Later milestones added more, among them `private_mode`, `scope_denied`, `agent_not_allowed`, `encoder_unavailable` and `selection_gone` (D98).
 
 ### D10. Logging goes to stderr, with `--verbose` raising the level to debug
 A process run by systemd has its stderr routed to the journal. `RUST_LOG` overrides the level. Also see open issue O2.
@@ -297,7 +297,7 @@ An edit changes one key with `toml_edit`, so comments and layout survive. It che
 
 ### D70. Shortcuts are shown, never installed
 *Amended by D80: on niri, Pinakin can write its own `pinakin.kdl`, but still never edits `config.kdl`.*
-Wayland apps can't grab global keys, so the Shortcuts tab only shows binds to paste for niri and Hyprland, and steps for COSMIC. It detects the compositor from `XDG_CURRENT_DESKTOP`, `NIRI_SOCKET` and `HYPRLAND_INSTANCE_SIGNATURE`. The keys can be edited there; they are saved in `[hotkeys]` as a reference only (5.5), and the text to paste follows them. The defaults are Super+Shift+S (screenshot), R (record), X (private mode) and O (show or hide the window). Pinakin never writes compositor configs.
+Wayland apps can't grab global keys, so the Shortcuts tab only shows binds to paste for niri and Hyprland, and steps for COSMIC. It detects the compositor from `XDG_CURRENT_DESKTOP`, `NIRI_SOCKET` and `HYPRLAND_INSTANCE_SIGNATURE`. The keys can be edited there; they are saved in `[hotkeys]` as a reference only (5.5), and the text to paste follows them. The defaults are Super+Shift+S (screenshot), R (record), X (private mode) and O (show or hide the window). D80 and D98 changed some of them since. Pinakin never writes compositor configs.
 
 ### D71. `pinakin-app --toggle` shows or hides the window
 This is a new flag, for the show/hide keybind (the mock's choice 2). A second `pinakin-app` hands its arguments to the running one (single-instance plugin): `--toggle` shows or hides the window, and anything else shows it.
@@ -471,7 +471,7 @@ All of them also need `xdg-desktop-portal`. The portal backend isn't a dependenc
 The install test checks that the package installs with only the distro's repositories, that `pinakin --version` and `pinakin-app --version` run, that `ldd` finds every library, that the tray library is present, that the files from D93 are there, that every GStreamer element Pinakin creates exists, that a software H.264 encoder encodes a test pattern to MP4 and that the file decodes again, and that removing the package removes the files. It cannot check screen capture: a container has no compositor, portal or screen. Capture is never reported as tested from a container.
 
 ### D96. The `config/` examples
-`config/niri.kdl` and `config/hyprland.conf` (and, since D99, `config/hyprland.lua`) hold the app's default binds (Super+Shift+S, Super+Alt+V, Super+Shift+X, Super+Shift+O), in the same lines Settings › Shortcuts writes; a test fails if they drift. `config/portals/` has `niri-portals.conf`, `hyprland-portals.conf` and `cosmic-portals.conf` with the contents those compositors' packages ship (read from openSUSE Tumbleweed's niri 26.04, hyprland 0.57.2 and xdg-desktop-portal-cosmic), plus comments on when a copy is needed. They are named as xdg-desktop-portal looks for them (`<desktop>-portals.conf`), replacing the README's old `portals.conf.example`.
+`config/niri.kdl` and `config/hyprland.conf` (and, since D99, `config/hyprland.lua`) hold the app's default binds (Super+Shift+S, Super+Alt+V, Super+Shift+X, Super+Shift+O; D98 added and changed some), in the same lines Settings › Shortcuts writes; a test fails if they drift. `config/portals/` has `niri-portals.conf`, `hyprland-portals.conf` and `cosmic-portals.conf` with the contents those compositors' packages ship (read from openSUSE Tumbleweed's niri 26.04, hyprland 0.57.2 and xdg-desktop-portal-cosmic), plus comments on when a copy is needed. They are named as xdg-desktop-portal looks for them (`<desktop>-portals.conf`), replacing the README's old `portals.conf.example`.
 
 ### D97. Docs
 `docs/install.md` (packages, encoders per distro, how the daemon starts, autostart), `docs/compositors.md` (portals and binds), `docs/mcp.md` (connecting agents, tools, the errors agents see) and `docs/privacy.md`. The privacy page says, as the brief asks, that approval is a guardrail and not a security boundary: client names are self-reported, and a program running as the user can call the CLI or edit the config. It states exactly what `agent_approval = "never"` does: it never prompts and never reads or writes `approvals.json`, so any agent that passes the scope rule can capture; private mode, the scope rule and the audit log still apply. It also says that private mode resets to the config value when the daemon restarts. `docs/release-checklist.md` has one table per distro and compositor.
@@ -479,28 +479,59 @@ The install test checks that the package installs with only the distro's reposit
 ### D99. Hyprland 0.57 reads only Lua, so the binds come in both formats
 Hyprland 0.57.0 (2026-10-28) removed its old config format ("config: remove legacy config support", hyprwm/Hyprland#15539); `example/` at the v0.57.2 tag holds only `hyprland.lua`. Arch and openSUSE Tumbleweed ship 0.57.2, while Ubuntu 26.04 ships 0.53.3, which reads only `hyprland.conf`. So `config/hyprland.conf` from D96 does nothing on current Hyprland.
 
-Settings › Shortcuts now offers "Hyprland" as Lua, one `hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))` per action, for a file `~/.config/hypr/pinakin.lua` loaded with `require("pinakin")` (as the v0.57.2 example config shows for split files), and "Hyprland 0.56 or older" as the old `bind =` lines. `config/hyprland.lua` joins `config/hyprland.conf`, and the packages install both. The start-up commands move to `hl.on("hyprland.start", function() hl.exec_cmd(...) end)`, also from the v0.57.2 example. The test that keeps the examples in step with the app covers all three files. None of this has run on Hyprland yet.
+Settings › Shortcuts now offers "Hyprland" as Lua, one `hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("pinakin toggle"))` per action, for a file `~/.config/hypr/pinakin.lua` loaded with `require("pinakin")` (as the v0.57.2 example config shows for split files), and "Hyprland 0.56 or older" as the old `bind =` lines. `config/hyprland.lua` joins `config/hyprland.conf`, and the packages install both. The start-up commands move to `hl.on("hyprland.start", function() hl.exec_cmd(...) end)`, also from the v0.57.2 example. The test that keeps the examples in step with the app covers all three files. None of this has run on Hyprland yet.
 
 ## After M7
 
-### D98. Drag-to-select, like the Snipping Tool (overrides review.md section 10)
-Section 10 of review.md put a "selection overlay for drag-to-select regions" out of v1, which took coordinates instead. The user asked for it on 2026-12-23 ("capture should select by the user with crop like we have screenshot in windows"), so it is in, on its own branch and pull request after M7.
+### D98. Drag-to-select, like the Snipping Tool (moves it into scope from review.md section 10)
+Section 10 of review.md put a "selection overlay for drag-to-select regions" out of v1, which took coordinates instead. The user asked for it on 2026-12-23 ("capture should select by the user with crop like we have screenshot in windows"). review.md now lists it in 5.1 and 5.2 and strikes it from section 10. It is on its own branch and pull request after M7.
 
-How it works:
+**The flow.** `pinakin-app --select` (or the tray, or Home's Select area) hides the main window if it is open and waits 250 ms (D91), then:
 
-1. `pinakin-app --select` (or the tray, or Home's Select area) hides the main window if it is open, then has the daemon take one PNG of the whole desktop into `$XDG_RUNTIME_DIR/pinakin/select/` (mode 0700). Nothing new is asked of the portal or the daemon.
-2. A full-screen, always-on-top overlay opens on the focused monitor. It shows that monitor's part of the frozen picture under a dark veil. The user drags a rectangle, which shows its size; releasing it confirms. A click without a drag does nothing; Esc or a right click cancels; Enter or Whole screen takes the monitor.
-3. For a screenshot, the frozen picture is cropped with the same code as `--region` (D21) and saved to the screenshot folder, so the image is what the screen showed when the user asked, not the overlay. It is copied to the clipboard while the overlay still has focus, since Wayland lets only a focused app set it. The overlay closes, the frozen file is removed, and the main window comes back if it was open.
-4. For a recording (`--select-record`), the overlay closes first, then the rectangle goes to `record_start` as a region (D32). The main window stays hidden while recording when there is a tray to stop it from. A recording needs at least 32×32 pixels (D59); the overlay says so and lets the user draw again.
+1. The app sends `select_freeze`. The daemon takes one screenshot of the whole desktop through the portal, as for any capture, and keeps it as a PNG in `$XDG_RUNTIME_DIR/pinakin/frozen/` (folder 0700, file 0600). It replies with an id, the path, the size and the monitor layout. The app never talks to the Screenshot or ScreenCast portal; its only portal call is still the Settings interface, for the theme.
+2. A full-screen, always-on-top overlay opens on the focused monitor and shows that monitor's part of the frozen frame under a dark veil. The user drags a rectangle, which shows its size. Releasing it confirms. A click does nothing. Esc or a right click cancels, and Enter or Whole screen takes the monitor.
+3. For a screenshot, the app sends `select_save` with the id, the display and the area in fractional logical pixels. The daemon cuts the area at exact pixels and saves it to the screenshot folder in the configured format, so the image is what the screen showed when the user asked, without the overlay. The app copies it to the clipboard while the overlay still has focus, since Wayland lets only a focused app set it. Then the overlay closes and the main window comes back if it was open.
+4. For a recording (`--select-record`), the overlay closes and the app sends `select_discard`, then `record_start` with the area rounded outwards to whole logical pixels (D32). The window stays hidden while recording if there is a tray to stop the recording from.
 5. The result is a toast if the window is open, or a desktop notification if not.
 
-The overlay covers one monitor: a selection can't span two, which matches regions in recordings (D32). Rounding is outwards to whole logical pixels, clamped to the monitor.
+**The frozen frame is the daemon's.** The app reads it but never writes, crops or deletes it. The daemon removes it:
+- when it is saved, even if saving fails;
+- on `select_discard`;
+- when private mode comes on;
+- when a new selection starts;
+- after 5 minutes (`FROZEN_TTL_SECS`), which covers an app that crashed;
+- when the daemon stops;
+- when the daemon starts, for frames left by a daemon that crashed.
 
-Home's Region card, with its four number fields, is replaced by an Area card with Select area and Record area; the CLI and MCP keep `--region` and `region` for exact coordinates. The tray gains "Screenshot of an area…" and "Record an area…".
+Unlike other screenshots (D7), the portal's own copy is removed even when freezing fails, because a frozen frame is never worth keeping. An overlay closed by the compositor, or gone with its web process, makes the app discard the frame and bring the window back. The main window's close-to-tray handler no longer applies to the overlay, which it used to hide instead of closing.
 
-The default keys change to match Windows: Super+Shift+S selects an area, the old whole-screen shot moves to Super+Shift+A, and Super+Alt+R records an area. niri's default config uses none of them. A config that already binds Super+Shift+S to `pinakin shot` keeps working; Settings › Shortcuts shows the new select bind as clashing with it.
+**Checks, and who may select.** `select_freeze` and `select_save` count as captures for private mode, so private mode refuses them before the portal is asked. The app also checks its cached status first, so it doesn't hide the window for nothing. Agents get `agent_not_allowed` for all three commands: a selection is drawn by the person at the screen, and agents pass a display or region. A new error code, `selection_gone`, means the frame was cancelled, timed out or dropped by private mode.
 
-Checked by unit tests of the geometry (which monitor, the visible part of the frozen image, rounding, clamping, the 32-pixel minimum). On Fedora 44 with niri, one 1920×1080 monitor at scale 1, 2026-12-23, with a debug build: the overlay opened full screen with the frozen picture laid out exactly; a drag with the mouse saved a 66×187 crop and closed the overlay; in record mode, a drag started a recording of that region (0,0 1919×1079), which played back. Esc, Enter, the buttons, the 32-pixel message and mixed scales were not run on screen; see S14 to S16 in the release checklist.
+**Sizes.** A screenshot needs an area of at least 4×4 logical pixels; anything smaller is a click or a slip of the mouse. The daemon refuses it with `invalid_region` and keeps the frame, so the user can draw again, and the overlay ignores it with a hint. A recording keeps its 32×32 minimum (D59), and the overlay says "A recording needs an area of at least 32 × 32 pixels. Drag again."
+
+**Fractional scales.** Each edge of the area maps to the nearest image pixel (`geometry::area_to_pixels`), and the crop never reaches past the monitor. At 1.25, a pointer on physical pixel 126 reports logical 100.8, and the crop starts at pixel 126. At 1.5, physical 31 is logical 20.666…, and the crop starts at 31. Unit tests and daemon tests check both scales against pixel-coded images.
+
+**Two monitors.** The overlay covers the focused monitor only, and an area can't span two, which matches regions in recordings (D32). The frozen frame is the portal's image of the whole desktop, so the overlay's part of it comes from the layout at freeze time. With two monitors at the same scale this is the same mapping as `--display` (D21). With mixed scales it rests on D21's assumption of one scale across the portal image (O3). Neither case has run on a real second monitor.
+
+**The audit log.** It records `select_freeze` as `{"frozen": true, width, height}`, with no path because nothing is saved, and `select_discard` as `{"saved": false}`. `select_save` is recorded with the display and the final area in its arguments, and the saved file's path and size in its result. A recording records the final region in `record_start`, as before.
+
+**The UI.** Home's Region card, with its four number fields, becomes an Area card with Select area and Record area. The CLI and MCP keep `--region` and `region` for exact coordinates. The tray gains "Screenshot of an area…" and "Record an area…".
+
+**Keys.** The defaults change to match Windows:
+
+| Action | Keys |
+| --- | --- |
+| Area screenshot | Super+Shift+S |
+| Whole-screen shot | Super+Shift+A (was Super+Shift+S) |
+| Area recording | Super+Alt+A |
+
+Super+Alt+R was the first choice for area recording, but the user's niri config binds it to another screen recorder. None of the three is bound in niri's default config, which a test checks when niri is installed, or in the user's config, checked by listing every bind. Hyprland's default config, in both its 0.53 `.conf` and 0.57 `.lua`, binds SUPER + SHIFT + S to "move window to special workspace"; the examples and docs say to remove that line or choose other keys.
+
+A `pinakin.kdl` written before this keeps the old keys until it is saved again. Settings then shows the area shot's keys as taken by "Pinakin's older bind for “Screenshot of the whole screen”; save the file again". Save replaces the file, as before, because it starts with Pinakin's header. If `[hotkeys]` in `config.toml` gives two actions the same keys, the later one is marked as clashing and left out of every snippet, because niri refuses a config that binds a key twice. The Settings page itself is unchanged: the labels and keys come from Rust.
+
+**What was checked.** Daemon tests (`crates/daemon/tests/select.rs`) cover the frozen frame's permissions and folder, the portal's copy, crops on a second monitor and at 1.25 and 1.5, cancel, private mode before and during a selection, the 4×4 minimum, a failed save, the timeout, the clean-up at start and at stop, a new selection replacing one, agents, a failed portal, and the audit log. Core and app unit tests cover the geometry and the recording minimum.
+
+On Fedora 44 with niri, with one 1920×1080 monitor at scale 1, on 2026-12-23, a debug build of the first version was tried with a real mouse. In that version the app cropped the frame itself. The overlay opened full screen with the frame laid out exactly, a drag saved a 66×187 crop, and a record-mode drag recorded its region. The daemon-owned version, Esc, Enter, the buttons, the size messages, two monitors and fractional scales have not run on screen; see S14 to S16 in the release checklist.
 
 ## Open issues
 
@@ -523,7 +554,8 @@ Checked by unit tests of the geometry (which monitor, the visible part of the fr
 - **O18. COSMIC is unverified for autostart and the systemd environment.** Whether cosmic-session runs XDG autostart entries, and whether it imports `WAYLAND_DISPLAY` into systemd's user environment, is not checked. Without it, the daemon falls back to the detached start (D90) and the tray switch does nothing until the user adds the app to COSMIC's startup applications.
 - **O19. Leap 16.0's niri is 0.1.9, and it has no Hyprland or COSMIC.** The package installs and runs there, but nothing about those compositors on Leap is tested.
 - **O20. Hyprland is not in Fedora's repositories.** Users get it from a COPR; Pinakin's packages don't depend on any compositor, so this only affects the release checklist.
-- **O21. Drag-to-select (D98) is checked on one monitor at scale 1 only.** Two monitors, mixed scales (O3), Hyprland and COSMIC are unchecked, as are Esc, Enter and the buttons on screen. See S14 to S16 in the release checklist.
+- **O21. Drag-to-select (D98) is barely checked on screen.** Only the first version ran, on one monitor at scale 1 on niri. The daemon-owned version, two monitors, fractional and mixed scales (O3), Hyprland and COSMIC are unchecked, as are Esc, Enter, the buttons and the size messages on screen. See S14 to S16 in the release checklist.
+- **O22. The overlay is a normal full-screen window, not a layer-shell surface.** A compositor may animate it, or show it on the wrong monitor, if the focused output isn't the one the pointer is on. It's always on top only as far as the compositor honours that for a fullscreen toplevel.
 - **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
 
 ## Manual M3 check

@@ -28,6 +28,14 @@ or sandbox without access to your session, or on another machine.
   about each one, and the share dialog asks before the first recording.
 - Screenshots are saved to `~/Pictures/Pinakin/` and recordings to
   `~/Videos/Pinakin/` (configurable).
+- To select an area (`pinakin-app --select`), the daemon first takes one
+  screenshot of the whole desktop, the "frozen frame", for the overlay to
+  show. It stays in `$XDG_RUNTIME_DIR/pinakin/frozen/`, readable only by
+  you, and only the area you drag is saved. The frame is deleted when you
+  save or cancel, when private mode comes on, after 5 minutes if the app
+  went away, and when the daemon stops or starts. The portal's own copy is
+  deleted even if freezing fails. Private mode refuses a selection before
+  anything is captured, and agents can't start one.
 - Pinakin has no network access and no telemetry. But an image an agent
   captures goes to that agent, and from there to its model provider, under
   that provider's terms.
