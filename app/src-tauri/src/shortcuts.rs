@@ -82,11 +82,12 @@ pub enum Compositor {
     #[serde(rename = "hyprland_conf")]
     HyprlandConf,
     Cosmic,
+    Gnome,
 }
 
 /// Every compositor a snippet is made for, in the order Settings lists them.
-pub const SNIPPETS: [Compositor; 4] =
-    [Compositor::Niri, Compositor::Hyprland, Compositor::HyprlandConf, Compositor::Cosmic];
+pub const SNIPPETS: [Compositor; 5] =
+    [Compositor::Niri, Compositor::Hyprland, Compositor::HyprlandConf, Compositor::Cosmic, Compositor::Gnome];
 
 /// One bind, ready to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -420,6 +421,8 @@ pub fn detect(
         Some(Compositor::Niri)
     } else if hyprland_signature {
         Some(Compositor::Hyprland)
+    } else if current_desktop.unwrap_or("").split(':').any(|name| name.eq_ignore_ascii_case("gnome")) {
+        Some(Compositor::Gnome)
     } else {
         None
     }
@@ -438,6 +441,7 @@ pub fn target(c: Compositor) -> &'static str {
         Compositor::Hyprland => "~/.config/hypr/pinakin.lua",
         Compositor::HyprlandConf => "~/.config/hypr/hyprland.conf",
         Compositor::Cosmic => "COSMIC Settings",
+        Compositor::Gnome => "GNOME Settings",
     }
 }
 
@@ -514,11 +518,14 @@ pub fn snippet(c: Compositor, binds: &[Bind]) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        Compositor::Cosmic => {
-            let mut out = String::from(
+        Compositor::Cosmic | Compositor::Gnome => {
+            let mut out = String::from(if c == Compositor::Gnome {
+                "1. Open GNOME Settings > Keyboard > View and Customize Shortcuts.\n\
+                 2. Choose Custom Shortcuts, then Add Shortcut, once for each line:\n"
+            } else {
                 "1. Open COSMIC Settings, then Input Devices > Keyboard > Keyboard shortcuts.\n\
-                 2. Choose Custom shortcuts, then Add shortcut, once for each line:\n",
-            );
+                 2. Choose Custom shortcuts, then Add shortcut, once for each line:\n"
+            });
             for (bind, _) in actions {
                 out += &format!("   {}: command \"{}\", keys {}\n", bind.label, bind.command, bind.keys);
             }
@@ -657,6 +664,16 @@ mod tests {
     }
 
     #[test]
+    fn gnome_gets_custom_shortcut_steps() {
+        let text = snippet(Compositor::Gnome, &defaults());
+        assert!(text.contains("GNOME Settings"));
+        assert!(
+            text.contains("Screenshot of an area: command \"pinakin-app --select\", keys Super+Shift+S"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn shortcuts_are_checked() {
         for good in ["Super+Shift+S", "mod+r", "Print", "Ctrl+Alt+F12"] {
             assert!(check_keys(good).is_ok(), "{good}");
@@ -682,6 +699,9 @@ mod tests {
         assert_eq!(detect(Some("Hyprland"), false, false), Some(Compositor::Hyprland));
         assert_eq!(detect(Some("COSMIC"), false, false), Some(Compositor::Cosmic));
         assert_eq!(detect(Some("GNOME"), true, false), Some(Compositor::Niri));
+        assert_eq!(detect(Some("ubuntu:GNOME"), false, false), Some(Compositor::Gnome));
+        assert_eq!(detect(Some("gnome"), false, false), Some(Compositor::Gnome));
+        assert_eq!(detect(Some("GNOME:Hyprland"), false, false), Some(Compositor::Hyprland));
         assert_eq!(detect(None, false, true), Some(Compositor::Hyprland));
         assert_eq!(detect(Some("KDE"), false, false), None);
     }

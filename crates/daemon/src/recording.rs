@@ -179,6 +179,15 @@ impl Recordings {
             return Err(crate::consent::private_mode_error());
         }
 
+        if let Some((name, _)) = &plan.expected
+            && (started.stream.position.is_none() || started.stream.size.is_none())
+        {
+            started.session.close().await;
+            return Err(ErrorReply::new(
+                "source_unverified",
+                format!("the portal did not report the position and size needed to verify display {name}"),
+            ));
+        }
         if let Some((name, rect)) = &plan.expected
             && !started.stream.matches(rect)
         {

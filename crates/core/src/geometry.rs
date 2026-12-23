@@ -71,7 +71,7 @@ pub struct Display {
     pub name: String,
     /// Position and size in logical coordinates.
     pub logical: Rect,
-    /// Physical pixels per logical pixel.
+    /// Physical pixels per logical pixel, or zero when unknown.
     pub scale: f64,
 }
 
@@ -125,6 +125,12 @@ pub fn resolve_target(target: &Target, displays: &[Display]) -> Result<Option<Cr
     }
     let bounds = desktop_bounds(displays)
         .ok_or_else(|| Error::NoDisplay("the compositor reported no displays".into()))?;
+    // shortcut: mixed-scale layouts are unsupported, upgrade when portal pixel mapping is verified.
+    if displays.iter().any(|d| !d.scale.is_finite() || d.scale <= 0.0 || d.scale != displays[0].scale) {
+        return Err(Error::InvalidRegion(
+            "scoped screenshots are unavailable when display scales differ or are unknown".into(),
+        ));
+    }
     let rect = match target {
         Target::Full => unreachable!(),
         Target::Display(name) => {
@@ -325,6 +331,19 @@ mod tests {
     #[test]
     fn full_target_needs_no_displays() {
         assert_eq!(resolve_target(&Target::Full, &[]).unwrap(), None);
+    }
+
+    #[test]
+    fn mixed_scale_layout_refuses_scoped_screenshots() {
+        let ds = [display("A", rect(0, 0, 100, 100), 1.0), display("B", rect(100, 0, 100, 100), 2.0)];
+        for target in [Target::Display("A".into()), Target::Region(rect(10, 10, 20, 20))] {
+            let err = resolve_target(&target, &ds).unwrap_err();
+            assert_eq!(err.code(), "invalid_region");
+            assert!(err.to_string().contains("scales differ"));
+        }
+        assert_eq!(resolve_target(&Target::Full, &ds).unwrap(), None);
+        let unknown = [display("A", rect(0, 0, 100, 100), 0.0)];
+        assert!(resolve_target(&Target::Display("A".into()), &unknown).is_err());
     }
 
     #[test]

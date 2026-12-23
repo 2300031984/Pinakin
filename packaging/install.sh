@@ -196,6 +196,7 @@ portal_backend() {
     *niri*) echo xdg-desktop-portal-gnome ;;
     *Hyprland*|*hyprland*) echo xdg-desktop-portal-hyprland ;;
     *COSMIC*|*cosmic*) echo xdg-desktop-portal-cosmic ;;
+    *GNOME*|*gnome*) echo xdg-desktop-portal-gnome ;;
   esac
 }
 

@@ -76,7 +76,7 @@ After 30 s, the daemon calls `Request.Close` on the pending request, so the port
 - **Scope:** M2 only *uses* `screenshot_dir` and `screenshot_format`. The other settings are parsed and validated now and used by their own milestones.
 
 ### D21. Cropping maps logical coordinates onto the portal image (R16)
-The portal image is taken to cover the bounding box of all monitors. Pixels per logical unit is the image size divided by that box, computed separately for x and y. This is exact for uniform scales, such as the tested 1× and the 2× in the tests. Setups that mix scales are untested: see O3.
+The portal image is taken to cover the bounding box of all monitors. Pixels per logical unit is the image size divided by that box, computed separately for x and y. This assumes uniform scales, such as the tested 1× and 2× layouts. Scoped screenshots now fail when scales differ or are unknown; mixed-scale setups still need real hardware testing (O3).
 
 ### D22. JPEG output
 JPEGs are saved at quality 90, with the `.jpg` extension, and any alpha channel is dropped. `--format` accepts `png`, `jpeg` or `jpg`. In the config, `screenshot_format` takes `png` or `jpeg`, with `jpg` as an alias.
@@ -102,7 +102,7 @@ Decided by the user on 2026-12-16. Sessions ask for `persist_mode = 2` (until re
 - **Bad tokens:** an unreadable file means no tokens. Tokens are a convenience, so file errors are logged, not returned.
 
 ### D28. The shared monitor is checked against the one requested
-With `--display` or `--region`, the stream's `position` and `size` must match the monitor's logical rectangle. Properties the portal doesn't report aren't checked. On a mismatch the session is closed, that display's token is dropped, and the error is `wrong_source`. The next attempt shows the picker again.
+With `--display` or `--region`, the stream's `position` and `size` must both be present and match the monitor's logical rectangle. Missing properties close the session with `source_unverified`. On a mismatch the session is closed, that display's token is dropped, and the error is `wrong_source`. The next attempt shows the picker again.
 
 ### D29. One recording at a time
 A second `record_start` gets `already_recording`. `record_stop` without a recording gets `not_recording`, and with another id gets `unknown_recording`. The recording id is the file name without `.mp4`, e.g. `pinakin-2026-12-16_21-29-33`, so ids are unique wherever file names are (D6).
@@ -537,7 +537,7 @@ On Fedora 44 with niri, with one 1920×1080 monitor at scale 1, on 2026-12-23, a
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
 - **O2. A daemon started without systemd discards its logs.** *Mostly closed by D90.* When the unit is installed and systemd has the session's `WAYLAND_DISPLAY`, the daemon logs to the journal (`journalctl --user -u pinakin`). The detached fallback still closes stderr (D15): on Hyprland without the `dbus-update-activation-environment` line, and on a source install without the unit. Run `pinakin daemon --verbose` by hand to debug there.
-- **O3. Mixed-scale monitors are untested.** D21 assumes one scale across the portal image. This needs a two-monitor check with different scales.
+- **O3. Mixed-scale monitors are untested.** Scoped screenshots are refused when display scales differ or are unknown. This needs a real two-monitor check with different scales before a safe mapping can be supported.
 - **O4. The monitor layout is read per request, not cached.** The Wayland query runs for each display or region capture. That's cheap and always current. Revisit only if it shows up in profiles.
 - **O5. M3 is not yet checked on a real screen.** On niri, `pinakin toggle` reached the portal's picker dialog (CreateSession and SelectSources succeeded), but nobody was there to choose a monitor, so it timed out. The exit criterion (a 60 s recording plays at the correct speed) must be run by hand on niri, Hyprland and COSMIC. See "Manual M3 check" below.
 - **O6.** *Closed by D40.*

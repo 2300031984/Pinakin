@@ -44,11 +44,10 @@ pub struct Stream {
 }
 
 impl Stream {
-    /// Whether this stream shows the monitor at `expected`. Properties the
-    /// portal does not report are not checked.
+    /// Whether the portal identifies this stream as the expected monitor.
     pub fn matches(&self, expected: &Rect) -> bool {
-        let position_ok = self.position.is_none_or(|p| p == (expected.x, expected.y));
-        let size_ok = self.size.is_none_or(|s| {
+        let position_ok = self.position == Some((expected.x, expected.y));
+        let size_ok = self.size.is_some_and(|s| {
             i64::from(s.0) == i64::from(expected.width) && i64::from(s.1) == i64::from(expected.height)
         });
         position_ok && size_ok
@@ -348,16 +347,18 @@ mod tests {
     }
 
     #[test]
-    fn stream_matches_checks_only_reported_properties() {
+    fn stream_matches_requires_both_properties() {
         let full = Stream { node_id: 1, position: Some((1920, 0)), size: Some((2560, 1440)) };
         assert!(full.matches(&rect(1920, 0, 2560, 1440)));
         assert!(!full.matches(&rect(0, 0, 2560, 1440)));
         assert!(!full.matches(&rect(1920, 0, 1920, 1080)));
 
         let size_only = Stream { node_id: 1, position: None, size: Some((1920, 1080)) };
-        assert!(size_only.matches(&rect(5, 5, 1920, 1080)));
+        assert!(!size_only.matches(&rect(5, 5, 1920, 1080)));
+        let position_only = Stream { node_id: 1, position: Some((0, 0)), size: None };
+        assert!(!position_only.matches(&rect(0, 0, 1920, 1080)));
         let nothing = Stream { node_id: 1, position: None, size: None };
-        assert!(nothing.matches(&rect(0, 0, 1, 1)));
+        assert!(!nothing.matches(&rect(0, 0, 1, 1)));
     }
 
     #[test]
