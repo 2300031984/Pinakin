@@ -39,6 +39,9 @@ optdepends=(
   'xdg-desktop-portal-hyprland: the portal backend for Hyprland'
   'xdg-desktop-portal-cosmic: the portal backend for COSMIC'
 )
+# Arch's makepkg.conf turns on debug, which builds with debug info and adds
+# a pinakin-debug package. Like the rpm (D93), the package carries none.
+options=('!debug')
 source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 

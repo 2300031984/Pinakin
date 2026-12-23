@@ -86,7 +86,14 @@ case "$kind" in
     chown -R builder "$work"
     say "Building the package"
     (cd "$build" && sudo -u builder makepkg -s --noconfirm)
-    pkg="$(cd "$build" && ls pinakin-*.pkg.tar.zst)"
+    shopt -s nullglob
+    pkgs=("$build"/pinakin-[0-9]*.pkg.tar.zst)
+    shopt -u nullglob
+    if [ "${#pkgs[@]}" != 1 ]; then
+      echo "build-package.sh: expected one package, got: ${pkgs[*]:-none}" >&2
+      exit 1
+    fi
+    pkg="$(basename "${pkgs[0]}")"
     say "namcap"
     namcap "$build/PKGBUILD" "$build/$pkg" | tee "$work/namcap.txt"
     if grep -q ' E: ' "$work/namcap.txt"; then
