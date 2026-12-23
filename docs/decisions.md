@@ -479,7 +479,7 @@ The install test checks that the package installs with only the distro's reposit
 ### D99. Hyprland 0.57 reads only Lua, so the binds come in both formats
 Hyprland 0.57.0 (2026-10-28) removed its old config format ("config: remove legacy config support", hyprwm/Hyprland#15539); `example/` at the v0.57.2 tag holds only `hyprland.lua`. Arch and openSUSE Tumbleweed ship 0.57.2, while Ubuntu 26.04 ships 0.53.3, which reads only `hyprland.conf`. So `config/hyprland.conf` from D96 does nothing on current Hyprland.
 
-Settings › Shortcuts now offers "Hyprland" as Lua, one `hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))` per action, for a file `~/.config/hypr/pinakin.lua` loaded with `require("pinakin")` (as the v0.57.2 example config shows for split files), and "Hyprland 0.56 or older" as the old `bind =` lines. `config/hyprland.lua` joins `config/hyprland.conf`, and the packages install both. The start-up commands move to `hl.on("hyprland.start", function() hl.exec_cmd(...) end)`, also from the v0.57.2 example. The test that keeps the examples in step with the app covers all three files. None of this has run on Hyprland yet.
+Settings › Shortcuts now offers two Hyprland snippets: `hyprland`, in Lua, one `hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))` per action, for a file `~/.config/hypr/pinakin.lua` loaded with `require("pinakin")` (as the v0.57.2 example config shows for split files), and `hyprland_conf`, the old `bind =` lines for 0.56 and older. The UI was left alone while it is being reworked, so the second chip shows its id, `hyprland_conf`, rather than a name (O23). `config/hyprland.lua` joins `config/hyprland.conf`, and the packages install both. The start-up commands move to `hl.on("hyprland.start", function() hl.exec_cmd(...) end)`, also from the v0.57.2 example. The test that keeps the examples in step with the app covers all three files. None of this has run on Hyprland yet.
 
 ## Open issues
 
@@ -503,6 +503,7 @@ Settings › Shortcuts now offers "Hyprland" as Lua, one `hl.bind("SUPER + SHIFT
 - **O19. Leap 16.0's niri is 0.1.9, and it has no Hyprland or COSMIC.** The package installs and runs there, but nothing about those compositors on Leap is tested.
 - **O20. Hyprland is not in Fedora's repositories.** Users get it from a COPR; Pinakin's packages don't depend on any compositor, so this only affects the release checklist.
 - **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
+- **O23. Two strings in Settings are out of date since D99.** The second Hyprland chip in Shortcuts reads `hyprland_conf`; it should say "Hyprland 0.56 or older". The caption under "Start in the tray" says to add `exec-once = pinakin-app --hidden` to hyprland.conf, which Hyprland 0.57 no longer reads; it should point to `hl.on("hyprland.start", …)` in hyprland.lua, as docs/compositors.md does. Both are in `app/ui/js/pages/settings.js` and were left for the UI rework.
 
 ## Manual M3 check
 
