@@ -11,7 +11,7 @@ use pinakin_app::gallery::{self, Item};
 use pinakin_app::settings::{self, Settings};
 use pinakin_app::shortcuts::{self, Bind, Compositor};
 use pinakin_app::status::StatusView;
-use pinakin_app::{Result, UiError, thumbs};
+use pinakin_app::{Result, UiError, autostart, hiding, thumbs};
 use pinakin_core::captures::CaptureKind;
 use pinakin_core::{Capture, Config, Display, Rect};
 use pinakin_daemon::audit;
@@ -75,8 +75,16 @@ pub async fn displays(app: AppHandle) -> Result<Vec<Display>> {
 
 #[tauri::command]
 pub async fn screenshot(app: AppHandle, display: Option<String>, region: Option<Rect>) -> Result<Capture> {
-    let args = ScreenshotArgs { display, region, ..ScreenshotArgs::default() };
-    match daemon(&app, Request::Screenshot(args)).await? {
+    take_screenshot(&app, ScreenshotArgs { display, region, ..ScreenshotArgs::default() }).await
+}
+
+/// Takes a screenshot with the window hidden, so it isn't in the picture
+/// (O12, D91). The window comes back afterwards, also on errors.
+pub async fn take_screenshot(app: &AppHandle, args: ScreenshotArgs) -> Result<Capture> {
+    let window = desktop::main_window(app);
+    let reply =
+        hiding::without_window(window.as_ref(), hiding::SETTLE, daemon(app, Request::Screenshot(args)));
+    match reply.await? {
         Reply::Screenshot(c) => Ok(c),
         _ => Err(unexpected()),
     }
@@ -370,4 +378,23 @@ pub fn save_niri_binds(state: AppS<'_>) -> Result<String> {
 #[tauri::command]
 pub fn theme(state: AppS<'_>) -> Option<String> {
     lock(&state.theme).clone()
+}
+
+fn autostart_path(state: &AppState) -> Result<&Path> {
+    state
+        .autostart_path
+        .as_deref()
+        .ok_or_else(|| UiError::new("no_config_dir", "no config folder; set HOME or XDG_CONFIG_HOME"))
+}
+
+/// Whether the app starts in the tray at login (D92).
+#[tauri::command]
+pub fn autostart(state: AppS<'_>) -> bool {
+    state.autostart_path.as_deref().is_some_and(autostart::is_on)
+}
+
+#[tauri::command]
+pub fn set_autostart(state: AppS<'_>, on: bool) -> Result<bool> {
+    let app = std::env::current_exe().map_err(|e| UiError::io("finding pinakin-app", e))?;
+    autostart::set(autostart_path(&state)?, on, &app)
 }

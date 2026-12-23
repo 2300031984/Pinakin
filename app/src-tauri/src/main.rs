@@ -3,8 +3,9 @@
 //! own process group, so closing or crashing the app never stops it or a
 //! recording (section 6).
 //!
-//! Usage: `pinakin-app [--toggle] [--verbose]`. With `--toggle`, a running
-//! app shows or hides its window, for a compositor keybind.
+//! Usage: `pinakin-app [--toggle] [--hidden] [--verbose]`. With `--toggle`, a
+//! running app shows or hides its window, for a compositor keybind. With
+//! `--hidden`, the app starts in the tray, for autostart (D92).
 
 mod commands;
 mod daemon;
@@ -30,6 +31,8 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub audit_path: Option<PathBuf>,
     pub approvals_path: Option<PathBuf>,
+    /// The autostart entry, `~/.config/autostart/…` (D92).
+    pub autostart_path: Option<PathBuf>,
     pub thumbs_dir: Option<PathBuf>,
     /// How agents should run Pinakin: `pinakin`, or a full path.
     pub pinakin_cmd: String,
@@ -53,13 +56,16 @@ pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 struct Args {
     verbose: bool,
+    /// Start in the tray, without showing the window.
+    hidden: bool,
 }
 
 fn parse_args() -> Result<Args, ExitCode> {
-    let mut args = Args { verbose: false };
+    let mut args = Args { verbose: false, hidden: false };
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--verbose" | "-v" => args.verbose = true,
+            "--hidden" => args.hidden = true,
             // Handled by the running app, through the single-instance plugin.
             "--toggle" => {}
             "--version" | "-V" => {
@@ -68,8 +74,9 @@ fn parse_args() -> Result<Args, ExitCode> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Pinakin's desktop UI.\n\nUsage: pinakin-app [--toggle] [--verbose]\n\n  \
+                    "Pinakin's desktop UI.\n\nUsage: pinakin-app [--toggle] [--hidden] [--verbose]\n\n  \
                      --toggle   show or hide the window of the running app\n  \
+                     --hidden   start in the tray without showing the window\n  \
                      --verbose  log debug messages to stderr"
                 );
                 return Err(ExitCode::SUCCESS);
@@ -107,6 +114,7 @@ fn main() -> ExitCode {
         config_path,
         audit_path: pinakin_daemon::audit::default_path(),
         approvals_path: pinakin_daemon::approval::default_path(),
+        autostart_path: pinakin_app::autostart::default_path(),
         thumbs_dir: pinakin_app::thumbs::default_dir(),
         pinakin_cmd,
         tray: Mutex::new(None),
@@ -121,6 +129,8 @@ fn main() -> ExitCode {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if argv.iter().any(|a| a == "--toggle") {
                 desktop::toggle_window(app);
+            } else if argv.iter().any(|a| a == "--hidden") {
+                // Autostart found the app running already: leave it be.
             } else {
                 desktop::show_window(app);
             }
@@ -152,8 +162,10 @@ fn main() -> ExitCode {
             commands::shortcuts,
             commands::save_niri_binds,
             commands::theme,
+            commands::autostart,
+            commands::set_autostart,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let state = handle.state::<AppState>();
             let tray_host = tauri::async_runtime::block_on(desktop::has_tray_host());
@@ -166,6 +178,11 @@ fn main() -> ExitCode {
             }
             if !tray_host {
                 tracing::info!("no status notifier host; closing the window quits");
+            }
+            // The window is created hidden. It stays so with --hidden, unless
+            // there is no tray to reach the app from.
+            if !(args.hidden && state.keep_in_tray.load(Ordering::Relaxed)) {
+                desktop::show_window(&handle);
             }
             desktop::watch_theme(handle.clone());
             // Start the daemon with the window, so the buttons work at once

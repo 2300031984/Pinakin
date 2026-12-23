@@ -19,6 +19,26 @@ pub fn show_window(app: &AppHandle) {
     }
 }
 
+/// The main window, for [`pinakin_app::hiding`].
+pub struct MainWindow(tauri::WebviewWindow);
+
+pub fn main_window(app: &AppHandle) -> Option<MainWindow> {
+    app.get_webview_window("main").map(MainWindow)
+}
+
+impl pinakin_app::hiding::Window for MainWindow {
+    fn is_shown(&self) -> bool {
+        self.0.is_visible().unwrap_or(false) && !self.0.is_minimized().unwrap_or(false)
+    }
+    fn hide(&self) {
+        let _ = self.0.hide();
+    }
+    fn show(&self) {
+        let _ = self.0.show();
+        let _ = self.0.set_focus();
+    }
+}
+
 /// Hides the window if it is shown and focused, and shows it otherwise.
 pub fn toggle_window(app: &AppHandle) {
     let Some(w) = app.get_webview_window("main") else { return };

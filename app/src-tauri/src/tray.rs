@@ -10,7 +10,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::{AppState, desktop, live, lock};
+use crate::{AppState, commands, desktop, live, lock};
 
 const IDLE: &[u8] = include_bytes!("../icons/tray-idle.png");
 const RECORDING: &[u8] = include_bytes!("../icons/tray-recording.png");
@@ -88,7 +88,16 @@ impl Tray {
 
 fn on_menu(app: &AppHandle, event: MenuEvent) {
     let request = match event.id().as_ref() {
-        "shot" => Request::Screenshot(ScreenshotArgs::default()),
+        "shot" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = commands::take_screenshot(&app, ScreenshotArgs::default()).await {
+                    tracing::warn!(code = %e.code, "tray screenshot failed: {e}");
+                    let _ = app.emit("toast", &e);
+                }
+            });
+            return;
+        }
         "record" => {
             let recording = lock(&app.state::<AppState>().status).is_recording();
             if recording {
