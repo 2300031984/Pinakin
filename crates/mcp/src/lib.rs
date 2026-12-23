@@ -378,7 +378,7 @@ impl Pinakin {
         .await)
     }
 
-    #[tool(description = "List the monitors: name, position and size in logical coordinates, and scale.")]
+    #[tool(description = "List the monitors: name, position and size in logical coordinates, and scale (0 if unknown).")]
     async fn list_displays(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
         finish(async {
             let request = Request::ListDisplays;

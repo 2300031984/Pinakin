@@ -201,6 +201,21 @@ async fn full_screenshot_goes_to_configured_folder() {
     daemon.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_scale_layout_refuses_scoped_screenshot_before_portal() {
+    let bus = PrivateBus::start();
+    let portal_dir = tempfile::tempdir().unwrap();
+    let portal = MockPortal::start(&bus, FULL, portal_dir.path()).await;
+    let mut displays = two_displays();
+    displays[1].scale = 1.0;
+    let daemon = TestDaemon::start(&bus, displays, TIMEOUT).await;
+    let result = daemon.shot(ScreenshotArgs { display: Some("A".into()), ..Default::default() }).await;
+    assert_eq!(result.unwrap_err().0, "invalid_region");
+    assert!(portal.calls().is_empty());
+    assert!(daemon.shot(ScreenshotArgs::default()).await.is_ok());
+    daemon.stop().await;
+}
+
 /// M2 exit criterion: concurrent clients get correct, separate results, and
 /// the daemon stays responsive while captures run.
 #[tokio::test(flavor = "multi_thread")]
