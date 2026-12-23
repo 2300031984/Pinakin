@@ -126,6 +126,36 @@ pub async fn copy_image(app: &AppHandle, path: &Path) -> Result<()> {
     .await
 }
 
+/// Tells the user how something they started from outside the window went:
+/// in a toast when the window is on screen, otherwise in a desktop
+/// notification. A failed notification is only logged.
+pub async fn announce(app: &AppHandle, title: &str, detail: &str) {
+    use pinakin_app::hiding::Window;
+    if main_window(app).is_some_and(|w| w.is_shown()) {
+        let _ = app.emit("announce", serde_json::json!({ "title": title, "detail": detail }));
+        return;
+    }
+    let sent = async {
+        let conn = zbus::Connection::session().await?;
+        let proxy = zbus::Proxy::new(
+            &conn,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+        )
+        .await?;
+        let hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> = Default::default();
+        let actions: Vec<&str> = Vec::new();
+        let _: u32 = proxy
+            .call("Notify", &("Pinakin", 0u32, "pinakin", title, detail, actions, hints, 5000i32))
+            .await?;
+        Ok::<_, zbus::Error>(())
+    };
+    if let Err(e) = sent.await {
+        tracing::warn!(error = %e, "couldn't show a notification");
+    }
+}
+
 /// Whether a status notifier host (a tray) is running.
 pub async fn has_tray_host() -> bool {
     async {

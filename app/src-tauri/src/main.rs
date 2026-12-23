@@ -3,9 +3,11 @@
 //! own process group, so closing or crashing the app never stops it or a
 //! recording (section 6).
 //!
-//! Usage: `pinakin-app [--toggle] [--hidden] [--verbose]`. With `--toggle`, a
-//! running app shows or hides its window, for a compositor keybind. With
-//! `--hidden`, the app starts in the tray, for autostart (D92).
+//! Usage: `pinakin-app [--toggle | --select | --select-record] [--hidden]
+//! [--verbose]`. With `--toggle`, a running app shows or hides its window,
+//! for a compositor keybind. With `--hidden`, the app starts in the tray, for
+//! autostart (D92). `--select` and `--select-record` open the drag-to-select
+//! overlay, starting the app in the tray if it isn't running (D98).
 
 mod commands;
 mod daemon;
@@ -19,6 +21,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pinakin_app::agents;
+use pinakin_app::select::Mode;
 use pinakin_app::status::StatusView;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tokio::sync::{Notify, Semaphore};
@@ -47,6 +50,8 @@ pub struct AppState {
     /// Closing the window hides it when a tray shows the icon, and quits
     /// otherwise, so the app is never unreachable.
     pub keep_in_tray: AtomicBool,
+    /// The drag-to-select overlay, while it is open (D98).
+    pub selecting: Mutex<Option<commands::Selecting>>,
 }
 
 /// Locks `m`, even if a thread panicked while holding it.
@@ -58,26 +63,42 @@ struct Args {
     verbose: bool,
     /// Start in the tray, without showing the window.
     hidden: bool,
+    /// Open the drag-to-select overlay once started.
+    select: Option<Mode>,
+}
+
+/// The selection a command line asks for: `--select` or `--select-record`.
+fn select_arg<S: AsRef<str>>(argv: &[S]) -> Option<Mode> {
+    argv.iter().find_map(|a| match a.as_ref() {
+        "--select" => Some(Mode::Shot),
+        "--select-record" => Some(Mode::Record),
+        _ => None,
+    })
 }
 
 fn parse_args() -> Result<Args, ExitCode> {
-    let mut args = Args { verbose: false, hidden: false };
-    for arg in std::env::args().skip(1) {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let mut args = Args { verbose: false, hidden: false, select: select_arg(&argv) };
+    for arg in argv {
         match arg.as_str() {
             "--verbose" | "-v" => args.verbose = true,
             "--hidden" => args.hidden = true,
             // Handled by the running app, through the single-instance plugin.
             "--toggle" => {}
+            "--select" | "--select-record" => {}
             "--version" | "-V" => {
                 println!("pinakin-app {}", env!("CARGO_PKG_VERSION"));
                 return Err(ExitCode::SUCCESS);
             }
             "--help" | "-h" => {
                 println!(
-                    "Pinakin's desktop UI.\n\nUsage: pinakin-app [--toggle] [--hidden] [--verbose]\n\n  \
-                     --toggle   show or hide the window of the running app\n  \
-                     --hidden   start in the tray without showing the window\n  \
-                     --verbose  log debug messages to stderr"
+                    "Pinakin's desktop UI.\n\nUsage: pinakin-app [--toggle | --select | --select-record] [--hidden] \
+                     [--verbose]\n\n  \
+                     --toggle         show or hide the window of the running app\n  \
+                     --select         drag a rectangle on the screen and save it as a screenshot\n  \
+                     --select-record  drag a rectangle on the screen and record it\n  \
+                     --hidden         start in the tray without showing the window\n  \
+                     --verbose        log debug messages to stderr"
                 );
                 return Err(ExitCode::SUCCESS);
             }
@@ -88,6 +109,16 @@ fn parse_args() -> Result<Args, ExitCode> {
         }
     }
     Ok(args)
+}
+
+/// Opens the drag-to-select overlay, and tells the user if it can't.
+fn open_selection(app: tauri::AppHandle, mode: Mode) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = commands::select_open(&app, mode).await {
+            tracing::warn!(error = %e.message, "couldn't open the selection");
+            desktop::announce(&app, "Couldn't select an area", &e.message).await;
+        }
+    });
 }
 
 fn init_logging(verbose: bool) {
@@ -123,12 +154,15 @@ fn main() -> ExitCode {
         thumbnail_jobs: Semaphore::new(THUMBNAIL_JOBS),
         theme: Mutex::new(None),
         keep_in_tray: AtomicBool::new(false),
+        selecting: Mutex::new(None),
     };
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if argv.iter().any(|a| a == "--toggle") {
                 desktop::toggle_window(app);
+            } else if let Some(mode) = select_arg(&argv) {
+                open_selection(app.clone(), mode);
             } else if argv.iter().any(|a| a == "--hidden") {
                 // Autostart found the app running already: leave it be.
             } else {
@@ -164,6 +198,10 @@ fn main() -> ExitCode {
             commands::theme,
             commands::autostart,
             commands::set_autostart,
+            commands::select_start,
+            commands::select_view,
+            commands::select_done,
+            commands::select_cancel,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -179,9 +217,10 @@ fn main() -> ExitCode {
             if !tray_host {
                 tracing::info!("no status notifier host; closing the window quits");
             }
-            // The window is created hidden. It stays so with --hidden, unless
-            // there is no tray to reach the app from.
-            if !(args.hidden && state.keep_in_tray.load(Ordering::Relaxed)) {
+            // The window is created hidden. It stays so with --hidden or a
+            // selection, unless there is no tray to reach the app from.
+            let quiet = args.hidden || args.select.is_some();
+            if !(quiet && state.keep_in_tray.load(Ordering::Relaxed)) {
                 desktop::show_window(&handle);
             }
             desktop::watch_theme(handle.clone());
@@ -193,6 +232,9 @@ fn main() -> ExitCode {
                     tracing::warn!(error = %e, "couldn't start the daemon");
                 }
             });
+            if let Some(mode) = args.select {
+                open_selection(handle.clone(), mode);
+            }
             live::start(handle);
             Ok(())
         })

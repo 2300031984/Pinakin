@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may do. Pinakin's own commands are always allowed.",
-  "windows": ["main"],
+  "description": "What the main window and the selection overlay may do. Pinakin's own commands are always allowed.",
+  "windows": ["main", "select"],
   "permissions": ["core:default"]
 }

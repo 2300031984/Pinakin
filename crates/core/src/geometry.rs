@@ -96,7 +96,7 @@ pub struct Crop {
 }
 
 /// A rectangle in image pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct PixelRect {
     pub x: u32,
     pub y: u32,

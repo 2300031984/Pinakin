@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Pinakin: select an area</title>
+  <link rel="stylesheet" href="select.css">
+  <script type="module" src="js/select.js"></script>
+</head>
+<body>
+  <!-- The frozen screenshot, the veil over it and the rectangle being drawn
+       (D98). Nothing here is live: the screen is captured before this opens. -->
+  <img id="frozen" alt="" draggable="false">
+  <div id="veil"></div>
+  <div id="box" hidden><span id="size"></span></div>
+  <div class="bar" id="bar" role="toolbar" aria-label="Select an area">
+    <span id="hint">Drag to select an area</span>
+    <button type="button" id="whole">Whole screen <kbd>Enter</kbd></button>
+    <button type="button" id="cancel">Cancel <kbd>Esc</kbd></button>
+  </div>
+</body>
+</html>

@@ -32,6 +32,16 @@ export async function takeScreenshot({ display = null, region = null } = {}) {
   }
 }
 
+/** Opens the drag-to-select overlay: `shot` or `record`. Rust announces
+ *  the result, since this window is hidden meanwhile (D98). */
+export async function selectArea(mode) {
+  try {
+    await call('select_start', { mode });
+  } catch (e) {
+    showError(e, mode === 'record' ? 'Couldn’t record an area' : 'Couldn’t select an area');
+  }
+}
+
 export async function startRecording({ display = null } = {}) {
   // The portal may ask which screen to share. Say so if it takes a moment,
   // since its dialog can open behind other windows.
