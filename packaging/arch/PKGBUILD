@@ -1,0 +1,63 @@
+# Pinakin for Arch Linux and derivatives (D93, D94). Package names were
+# checked in Arch's repositories. GStreamer and its encoders are never
+# bundled: they come from Arch.
+#
+# Before publishing to the AUR, replace 'SKIP' with the release tarball's
+# sha256sum (see docs/release-checklist.md). packaging/build-package.sh arch
+# builds from the current source instead.
+
+pkgname=pinakin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Screenshots and screen recordings for Wayland, for you and your AI agents'
+arch=('x86_64')
+url='https://github.com/youngoat911/pinakin'
+license=('MIT OR Apache-2.0')
+depends=(
+  'gcc-libs'
+  'glib2'
+  'gtk3'
+  'webkit2gtk-4.1'
+  'libsoup3'
+  'gstreamer'
+  'gst-plugins-base-libs'  # videoconvert, videorate, GL upload and convert
+  'gst-plugins-good'       # mp4mux, videocrop
+  'gst-plugins-bad'        # h264parse, openh264enc and openh264dec
+  'gst-plugins-ugly'       # x264enc
+  'gst-plugin-pipewire'
+  'xdg-desktop-portal'
+  'libayatana-appindicator'  # the tray icon, loaded at run time
+)
+makedepends=('cargo')
+optdepends=(
+  'gst-plugin-va: hardware H.264 encoding with VA-API'
+  'gst-libav: more video decoders for frames and thumbnails'
+  'xdg-desktop-portal-gnome: the portal backend for niri'
+  'xdg-desktop-portal-hyprland: the portal backend for Hyprland'
+  'xdg-desktop-portal-cosmic: the portal backend for COSMIC'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p pinakin-cli -p pinakin-app
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  target/release/pinakin --version
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  packaging/stage.sh "$pkgdir" "usr/share/licenses/$pkgname"
+}
