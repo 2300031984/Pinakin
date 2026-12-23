@@ -132,7 +132,7 @@ niri: niri 26.04 from Fedora's repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | passed with a source build, M1 to M6 (not with the package) |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | passed with a source build and the unit installed by hand, 2026-12-23 (not with the package) |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | 11% to 24% of a core in 8 s samples with `vah264enc` (O7); the 60 s run is not tested |
@@ -155,7 +155,7 @@ Hyprland: not in Fedora's repos; from a COPR (O20).
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -178,7 +178,7 @@ COSMIC: from Fedora's repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -201,7 +201,7 @@ niri: from the default repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -224,7 +224,7 @@ Hyprland: from the default repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -247,7 +247,7 @@ COSMIC: from the default repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -270,7 +270,7 @@ niri: only niri 0.1.9 is packaged (O19).
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -293,7 +293,7 @@ niri: from the default repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -316,7 +316,7 @@ Hyprland: from the default repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -339,7 +339,7 @@ COSMIC: from the default repos.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -370,7 +370,7 @@ Hyprland: 0.53.3 from universe.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
@@ -393,7 +393,7 @@ COSMIC: Pop!_OS's own desktop.
 | Check | What | Result |
 | --- | --- | --- |
 | S1 | `pinakin shot` saves a screenshot of every display | not tested |
-| S2 | `pinakin shot --display` and `--region` crop to the right place, also with mixed scales (O3) | not tested |
+| S2 | `pinakin shot --display` and `--region` crop to the right place; with mixed scales they fail with `invalid_region` (O3) | not tested |
 | S3 | A 60 s recording plays at real speed (Manual M3 check) | not tested |
 | S4 | The daemon starts through the systemd unit and logs to the journal (`journalctl --user -u pinakin`) | not tested |
 | S5 | Recording 1080p30 uses under 15% of a core (O7) | not tested |
