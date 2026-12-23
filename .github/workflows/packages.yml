@@ -1,8 +1,10 @@
-# Builds the .rpm, Arch and .deb packages in clean containers, then installs
-# each one in clean containers of the distros it is for, runs the checks in
-# packaging/test-install.sh, and removes it (D95). Containers have no
+# Makes the source tarball, builds every package from it in a clean
+# container of the release it is for, then installs each package in another
+# clean container of that release, runs the checks in
+# packaging/test-install.sh, and removes it (D95, D102). Containers have no
 # compositor or screen, so this never tests capture; see
-# docs/release-checklist.md for the checks done by hand.
+# docs/release-checklist.md for the checks done by hand. The release
+# workflow calls this one, and its files come from here (D100).
 name: Packages
 
 on:
@@ -10,35 +12,65 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: packages-${{ github.ref }}
+  # When the release workflow calls this one, github.workflow is the
+  # caller's name, so its run gets a group of its own.
+  group: packages-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: build ${{ matrix.name }}
+  source:
+    name: source tarball
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make the tarball and the PKGBUILD with its sum
+        run: packaging/make-source.sh dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source
+          path: dist/*
+          if-no-files-found: error
+
+  package:
+    name: ${{ matrix.name }}
+    needs: source
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
+      # One package for each release, built and installed there. Fedora:
+      # every release Bodhi lists as current (docs/releasing.md).
+      # packaging/release/assemble.sh has the same list.
       matrix:
         include:
           - { name: fedora-44, image: "fedora:44", kind: rpm }
+          - { name: fedora-45, image: "fedora:45", kind: rpm }
           - { name: opensuse-tumbleweed, image: "registry.opensuse.org/opensuse/tumbleweed:latest", kind: rpm }
-          - { name: opensuse-leap-16, image: "registry.opensuse.org/opensuse/leap:16.0", kind: rpm }
+          - { name: opensuse-leap-16.0, image: "registry.opensuse.org/opensuse/leap:16.0", kind: rpm }
           - { name: arch, image: "archlinux:latest", kind: arch }
-          - { name: deb, image: "ubuntu:24.04", kind: deb }
+          - { name: debian-13, image: "debian:trixie", kind: deb }
+          - { name: ubuntu-24.04, image: "ubuntu:24.04", kind: deb }
+          - { name: ubuntu-26.04, image: "ubuntu:26.04", kind: deb }
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+          path: source
 
       - name: Build in ${{ matrix.image }}
         run: |
           mkdir -p dist
           docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out -w /src "${{ matrix.image }}" \
-            packaging/build-package.sh ${{ matrix.kind }} /out
+            packaging/build-package.sh ${{ matrix.kind }} /out /src/source
 
       - uses: actions/upload-artifact@v7
         with:
@@ -46,31 +78,8 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  install:
-    name: install on ${{ matrix.image }}
-    needs: build
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { image: "fedora:44", pkg: fedora-44 }
-          - { image: "registry.opensuse.org/opensuse/tumbleweed:latest", pkg: opensuse-tumbleweed }
-          - { image: "registry.opensuse.org/opensuse/leap:16.0", pkg: opensuse-leap-16 }
-          - { image: "archlinux:latest", pkg: arch }
-          - { image: "debian:trixie", pkg: deb }
-          - { image: "ubuntu:24.04", pkg: deb }
-          - { image: "ubuntu:26.04", pkg: deb }
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: pkg-${{ matrix.pkg }}
-          path: dist
-
-      - name: Install, check and remove
+      - name: Install, check and remove in a clean ${{ matrix.image }}
         run: |
-          pkg="$(ls dist/ | head -n1)"
-          docker run --rm -v "$PWD":/src:ro -w /src "${{ matrix.image }}" \
-            packaging/test-install.sh "dist/$pkg"
+          set -- dist/*
+          if [ "$#" != 1 ]; then echo "expected one package, got: $*"; exit 1; fi
+          docker run --rm -v "$PWD":/src:ro -w /src "${{ matrix.image }}" packaging/test-install.sh "$1"

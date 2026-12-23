@@ -3,7 +3,7 @@
 # (D95). CI runs it; to run it here:
 #
 #   podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/pkgs:ro,z -w /src \
-#     debian:trixie packaging/test-install.sh /pkgs/pinakin_0.1.0-1_amd64.deb
+#     debian:trixie packaging/test-install.sh /pkgs/pinakin_0.1.0-1+deb13_amd64.deb
 #
 # What it shows: the package installs with the distro's own dependencies,
 # `pinakin --version` runs, nothing the programs link is missing, every
@@ -50,7 +50,9 @@ for bin in /usr/bin/pinakin /usr/bin/pinakin-app; do
   if [ -z "$missing" ]; then pass "$bin links no missing library"; else fail "$bin: $missing"; fi
 done
 # Loaded at run time for the tray icon, so ldd doesn't list it.
-if ldconfig -p | grep -q 'libayatana-appindicator3\.so\.1'; then pass "tray library"; else fail "libayatana-appindicator3.so.1 is missing"; fi
+# Not `ldconfig -p | grep -q`: with pipefail, grep stopping early can fail
+# the pipe.
+if grep -q 'libayatana-appindicator3\.so\.1' <<<"$(ldconfig -p)"; then pass "tray library"; else fail "libayatana-appindicator3.so.1 is missing"; fi
 
 say "Files"
 for f in /usr/share/applications/io.github.youngoat911.pinakin.desktop /usr/lib/systemd/user/pinakin.service \

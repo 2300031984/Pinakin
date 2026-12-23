@@ -1,10 +1,13 @@
+# Maintainer: Ankit Kumar <ankitgia336 at gmail dot com>
+#
 # Pinakin for Arch Linux and derivatives (D93, D94). Package names were
 # checked in Arch's repositories. GStreamer and its encoders are never
 # bundled: they come from Arch.
 #
-# Before publishing to the AUR, replace 'SKIP' with the release tarball's
-# sha256sum (see docs/release-checklist.md). packaging/build-package.sh arch
-# builds from the current source instead.
+# The source is the tarball each release attaches (D102). Its sum can't be
+# known before the tag, so this copy says SKIP; packaging/make-source.sh
+# writes the copy each release attaches, and the AUR gets, with the real
+# sha256 (D104). packaging/build-package.sh arch builds from that copy.
 
 pkgname=pinakin
 pkgver=0.1.0
@@ -13,12 +16,19 @@ pkgdesc='Screenshots and screen recordings for Wayland, for you and your AI agen
 arch=('x86_64')
 url='https://github.com/youngoat911/pinakin'
 license=('MIT OR Apache-2.0')
+# The libraries the programs link, as namcap lists them, then what Pinakin
+# loads at run time, which namcap can't see.
 depends=(
-  'gcc-libs'
+  'glibc'
+  'libgcc'
   'glib2'
   'gtk3'
+  'gdk-pixbuf2'
+  'cairo'
+  'dbus'
   'webkit2gtk-4.1'
   'libsoup3'
+  'hicolor-icon-theme'
   'gstreamer'
   'gst-plugins-base-libs'  # videoconvert, videorate, GL upload and convert
   'gst-plugins-good'       # mp4mux, videocrop
@@ -36,7 +46,10 @@ optdepends=(
   'xdg-desktop-portal-hyprland: the portal backend for Hyprland'
   'xdg-desktop-portal-cosmic: the portal backend for COSMIC'
 )
-source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+# Arch's makepkg.conf turns on debug, which builds with debug info and adds
+# a pinakin-debug package. Like the rpm (D93), the package carries none.
+options=('!debug')
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {

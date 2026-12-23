@@ -1,24 +1,53 @@
 #!/usr/bin/env bash
-# Builds the .deb from a release build (D93, D94). Run from the source root
-# on the oldest supported release (Ubuntu 24.04), after
+# Builds the .deb from a release build (D93, D94). Run from the source root,
+# on the release it is for, after
 #   cargo build --release --locked -p pinakin-cli -p pinakin-app
 #
 #   packaging/deb/build-deb.sh OUTDIR
 #
-# The libraries the binaries link come from dpkg-shlibdeps; the GStreamer
-# plugins, the portal and the tray library are listed below. Package names
-# were checked in Debian 13 and Ubuntu 24.04 and 26.04.
+# Each supported release gets its own .deb, built on it (D102), whose
+# version names it: 0.1.0-1+deb13, 0.1.0-1+ubuntu24.04, 0.1.0-1+ubuntu26.04.
+# The revision (the 1) is the rpm spec's Release, which check-version.sh
+# keeps in step with the PKGBUILD's pkgrel. The libraries the binaries link
+# come from dpkg-shlibdeps; the GStreamer plugins, the portal and the tray
+# library are listed below. Package names were checked in Debian 13 and
+# Ubuntu 24.04 and 26.04. The package passes lintian (D103).
 set -euo pipefail
 
 out="${1:?usage: build-deb.sh OUTDIR}"
-version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+maintainer='Ankit Kumar <ankitgia336@gmail.com>'
+upstream="$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+revision="$(sed -n 's/^Release:[[:space:]]*\([0-9]*\).*/\1/p' packaging/rpm/pinakin.spec)"
+. /etc/os-release
+case "$ID" in
+  debian) suffix="+deb${VERSION_ID}" ;;
+  ubuntu) suffix="+ubuntu${VERSION_ID}" ;;
+  *) echo "build-deb.sh: build on Debian or Ubuntu, not $ID" >&2; exit 2 ;;
+esac
+version="${upstream}-${revision}${suffix}"
 arch="$(dpkg --print-architecture)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 root="$work/root"
+doc="$root/usr/share/doc/pinakin"
 
 packaging/stage.sh "$root"
-install -Dm644 packaging/deb/copyright "$root/usr/share/doc/pinakin/copyright"
+# What dh_strip does: release builds keep their symbol tables otherwise.
+strip --remove-section=.comment --remove-section=.note --strip-unneeded \
+  "$root/usr/bin/pinakin" "$root/usr/bin/pinakin-app"
+install -Dm644 packaging/deb/copyright "$doc/copyright"
+# The date is the source's: Cargo.toml's time, which git archive sets to
+# the commit's.
+cat > "$work/changelog.Debian" <<CHANGELOG
+pinakin (${version}) ${VERSION_CODENAME}; urgency=medium
+
+  * Pinakin ${upstream} for ${PRETTY_NAME}. The release notes:
+    https://github.com/youngoat911/pinakin/releases/tag/v${upstream}
+
+ -- ${maintainer}  $(LC_ALL=C date -u -R -r Cargo.toml)
+CHANGELOG
+gzip -9n -c "$work/changelog.Debian" > "$doc/changelog.Debian.gz"
+chmod 644 "$doc/changelog.Debian.gz"
 
 # dpkg-shlibdeps wants a debian/control to read.
 mkdir -p "$work/debian"
@@ -34,11 +63,12 @@ for pkg in gstreamer1.0-plugins-base gstreamer1.0-gl gstreamer1.0-plugins-good g
 done
 
 mkdir -p "$root/DEBIAN"
+(cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: pinakin
-Version: ${version}-1
+Version: ${version}
 Architecture: ${arch}
-Maintainer: Pinakin contributors <https://github.com/youngoat911/pinakin/issues>
+Maintainer: ${maintainer}
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: ${depends}
 Recommends: gstreamer1.0-plugins-ugly, gstreamer1.0-libav
@@ -54,4 +84,4 @@ Description: Screenshots and screen recordings for Wayland, for AI agents too
 CONTROL
 
 mkdir -p "$out"
-dpkg-deb --root-owner-group -Zxz --build "$root" "$out/pinakin_${version}-1_${arch}.deb"
+dpkg-deb --root-owner-group -Zxz --build "$root" "$out/pinakin_${version}_${arch}.deb"
