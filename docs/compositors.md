@@ -46,16 +46,37 @@ systemd unit work without more setup.
 
 ## Hyprland
 
-Copy the lines from [`config/hyprland.conf`](../config/hyprland.conf) into
-`~/.config/hypr/hyprland.conf`, or copy the file next to it and add
-`source = ~/.config/hypr/pinakin.conf`. Check for clashes first:
-`hyprctl binds` lists the keys in use.
+Hyprland 0.57 removed its old config format and reads only Lua
+(`~/.config/hypr/hyprland.lua`). Copy
+[`config/hyprland.lua`](../config/hyprland.lua) to
+`~/.config/hypr/pinakin.lua` and add this line to `hyprland.lua` once:
+
+```lua
+require("pinakin")
+```
+
+Hyprland 0.56 and older read `~/.config/hypr/hyprland.conf`: copy the
+lines from [`config/hyprland.conf`](../config/hyprland.conf) there instead,
+or copy the file next to it and add `source = ~/.config/hypr/pinakin.conf`.
+Settings › Shortcuts has both. Check for clashes first: `hyprctl binds`
+lists the keys in use.
 
 Hyprland doesn't run XDG autostart entries by itself. To start the app in
-the tray at login, add `exec-once = pinakin-app --hidden`. To let clients
-start the daemon through systemd, the user manager needs your display:
-uwsm does this, or add
-`exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`.
+the tray at login, and to let clients start the daemon through systemd (the
+user manager needs your display; uwsm does this too), add this to
+`hyprland.lua`:
+
+```lua
+hl.on("hyprland.start", function()
+  hl.exec_cmd("pinakin-app --hidden")
+  hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
+end)
+```
+
+On Hyprland 0.56 and older, the same is
+`exec-once = pinakin-app --hidden` and
+`exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP`
+in `hyprland.conf`.
 
 ## COSMIC
 

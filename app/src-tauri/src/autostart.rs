@@ -1,6 +1,6 @@
 //! Starting the app in the tray at login (D92), with an XDG autostart entry
 //! in `~/.config/autostart`. Off by default; Settings switches it. niri runs
-//! these entries (through systemd); Hyprland needs `exec-once` (or uwsm).
+//! these entries (through systemd); Hyprland needs a start-up command (or uwsm).
 
 use std::fs;
 use std::io;
