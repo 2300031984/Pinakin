@@ -1,13 +1,28 @@
 # Pinakin for Fedora and openSUSE (D93, D94). Build it with
-# packaging/build-package.sh rpm, which makes the source tarball; or by hand:
+# packaging/build-package.sh rpm, which builds from the release's source
+# tarball (D102); or by hand, with that tarball in the current folder:
 #
 #   rpmbuild -bb --define "_sourcedir $PWD" packaging/rpm/pinakin.spec
 #
-# Package names were checked in Fedora 44, openSUSE Tumbleweed and Leap 16.0.
-# GStreamer and its encoders are never bundled: they come from the distro.
+# Package names were checked in Fedora 44 and 45, openSUSE Tumbleweed and
+# Leap 16.0. GStreamer and its encoders are never bundled: they come from
+# the distro.
 
 # Release builds of Rust code carry no debug info to split out.
 %global debug_package %{nil}
+
+# COPR's builders have no network, so .copr/Makefile switches this on and
+# adds the crates as a second tarball (D108).
+%bcond_with vendored
+
+# openSUSE leaves %%dist empty, which gave the Tumbleweed and Leap rpms the
+# same file name. Use the dist tags mock and COPR give them (D102): .suse.tw
+# on Tumbleweed, .suse.lp160 on Leap 16.0. COPR sets its own.
+%if 0%{?suse_version}
+%if "%{?dist}" == ""
+%global dist %(. /etc/os-release; case "$ID" in (opensuse-tumbleweed) echo .suse.tw ;; (opensuse-leap) echo ".suse.lp$(echo "$VERSION_ID" | tr -d .)" ;; esac)
+%endif
+%endif
 
 Name:           pinakin
 Version:        0.1.0
@@ -15,7 +30,11 @@ Release:        1%{?dist}
 Summary:        Screenshots and screen recordings for Wayland, for you and your AI agents
 License:        MIT OR Apache-2.0
 URL:            https://github.com/youngoat911/pinakin
-Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+# The tarball the release workflow attaches to each release (D102).
+Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
+%if %{with vendored}
+Source1:        %{name}-%{version}-vendor.tar.xz
+%endif
 
 BuildRequires:  cargo >= 1.92
 BuildRequires:  rust >= 1.92
@@ -58,10 +77,20 @@ per-agent approval, scoped captures and an audit log. It has a desktop app
 with a tray icon, and a daemon that runs as a systemd user service.
 
 %prep
-%autosetup -n %{name}-%{version}
+%autosetup -n %{name}-%{version} %{?with_vendored:-a1}
+%if %{with vendored}
+mkdir -p .cargo
+cat > .cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+%endif
 
 %build
-cargo build --release --locked -p pinakin-cli -p pinakin-app
+cargo build --release --locked %{?with_vendored:--offline} -p pinakin-cli -p pinakin-app
 
 %install
 packaging/stage.sh %{buildroot}
