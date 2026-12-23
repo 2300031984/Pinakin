@@ -205,7 +205,7 @@ installed() {
   case "$family" in
     arch) pacman -Q "$1" >/dev/null 2>&1 ;;
     fedora|suse) rpm -q "$1" >/dev/null 2>&1 ;;
-    debian) dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed' ;;
+    debian) grep -q 'install ok installed' <<<"$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" ;;
     *) return 1 ;;
   esac
 }
