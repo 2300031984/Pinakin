@@ -13,8 +13,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::protocol::{
-    ActiveRecording, Activity, ActivityKind, Client, ErrorReply, RecordArgs, SavedRecording,
-    StopArgs, describe_target,
+    ActiveRecording, Activity, ActivityKind, Client, ErrorReply, RecordArgs, SavedRecording, StopArgs,
+    describe_target,
 };
 use crate::server::{State, connect_bus};
 
@@ -89,7 +89,9 @@ async fn plan(args: &RecordArgs, state: &State) -> Result<Plan, ErrorReply> {
     if region.width < MIN_REGION || region.height < MIN_REGION {
         return Err(ErrorReply::new(
             "invalid_region",
-            format!("invalid region: {region} is too small to record; use at least {MIN_REGION}x{MIN_REGION}"),
+            format!(
+                "invalid region: {region} is too small to record; use at least {MIN_REGION}x{MIN_REGION}"
+            ),
         ));
     }
     if displays.is_empty() {
@@ -153,7 +155,10 @@ impl Recordings {
             if !active.task.is_finished() {
                 let id = active.id.clone();
                 *slot = Some(active);
-                return Err(ErrorReply::new("already_recording", format!("recording {id} is already running")));
+                return Err(ErrorReply::new(
+                    "already_recording",
+                    format!("recording {id} is already running"),
+                ));
             }
             match active.task.await {
                 Ok(Ok(saved)) => tracing::info!(path = %saved.path.display(), "earlier recording had ended"),
@@ -192,7 +197,9 @@ impl Recordings {
             }
             return Err(ErrorReply::new(
                 "wrong_source",
-                format!("the portal shared a different monitor than {name}; choose {name} in the dialog and try again"),
+                format!(
+                    "the portal shared a different monitor than {name}; choose {name} in the dialog and try again"
+                ),
             ));
         }
         if let (Some(t), Some(token)) = (&tokens, &started.restore_token) {
@@ -293,10 +300,7 @@ impl Recordings {
         if let Some(stop) = active.stop.take() {
             let _ = stop.send(());
         }
-        active
-            .task
-            .await
-            .map_err(|e| ErrorReply::new("internal", format!("recording task failed: {e}")))?
+        active.task.await.map_err(|e| ErrorReply::new("internal", format!("recording task failed: {e}")))?
     }
 
     /// Stops and finishes any recording, for daemon shutdown.

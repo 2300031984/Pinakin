@@ -12,8 +12,8 @@ use pinakin_core::{Display, Rect};
 use pinakin_daemon::audit::{self, Outcome};
 use pinakin_daemon::client;
 use pinakin_daemon::protocol::{
-    ActivityKind, Client, ClientKind, FramesArgs, ListArgs, PrivateArgs, PrivateState, RecordArgs,
-    Reply, Request, Response, ScreenshotArgs, Status, StopArgs,
+    ActivityKind, Client, ClientKind, FramesArgs, ListArgs, PrivateArgs, PrivateState, RecordArgs, Reply,
+    Request, Response, ScreenshotArgs, Status, StopArgs,
 };
 use pinakin_daemon::recording::VideoSource;
 use pinakin_daemon::server::{self, Options, Started};
@@ -49,8 +49,7 @@ impl Env {
         let bus = PrivateBus::start();
         let tmp = tempfile::tempdir().unwrap();
         let portal =
-            MockPortal::start_full(&bus, FULL, Cast::monitor(0, 0, 100, 100), tmp.path(), portal_delay)
-                .await;
+            MockPortal::start_full(&bus, FULL, Cast::monitor(0, 0, 100, 100), tmp.path(), portal_delay).await;
         let shots = tmp.path().join("shots");
         let videos = tmp.path().join("videos");
         let config_path = tmp.path().join("config.toml");
@@ -259,7 +258,8 @@ async fn agents_must_pass_a_display_or_region() {
     assert!(env.portal.calls().is_empty());
 
     assert!(env.agent("claude-code", shot_of("B")).await.is_ok());
-    let region = Request::Screenshot(ScreenshotArgs { region: Some(rect(10, 10, 20, 20)), ..Default::default() });
+    let region =
+        Request::Screenshot(ScreenshotArgs { region: Some(rect(10, 10, 20, 20)), ..Default::default() });
     assert!(env.agent("claude-code", region).await.is_ok());
     // The user's own captures have no scope rule.
     assert!(env.user(bare_shot.clone()).await.is_ok());
@@ -401,7 +401,9 @@ async fn no_way_to_ask_is_a_clear_error() {
 /// 5.4: the indicator says what is captured and for whom.
 #[tokio::test(flavor = "multi_thread")]
 async fn status_shows_what_is_captured_and_by_whom() {
-    let env = Env::start_full("agent_approval = \"never\"", Duration::from_millis(400), Duration::from_secs(30)).await;
+    let env =
+        Env::start_full("agent_approval = \"never\"", Duration::from_millis(400), Duration::from_secs(30))
+            .await;
     assert!(env.status().await.active.is_empty());
 
     let shot = env.agent("claude-code", shot_of("B"));
@@ -417,7 +419,8 @@ async fn status_shows_what_is_captured_and_by_whom() {
     assert_eq!(during.active[0].target, "display B");
     assert!(env.status().await.active.is_empty());
 
-    let region = Request::RecordStart(RecordArgs { region: Some(rect(10, 20, 40, 50)), ..Default::default() });
+    let region =
+        Request::RecordStart(RecordArgs { region: Some(rect(10, 20, 40, 50)), ..Default::default() });
     let Ok(Reply::RecordingStarted(_)) = env.agent("codex", region).await else { panic!() };
     let active = env.status().await.active;
     assert_eq!(active.len(), 1);

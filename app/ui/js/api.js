@@ -26,7 +26,6 @@ const FRIENDLY = {
   private_mode: 'Private mode is on. Turn it off to capture.',
   already_recording: 'A recording is already running. Stop it first.',
   not_recording: 'That recording has already stopped.',
-  encoder_unavailable: 'No H.264 encoder is installed. Install gstreamer1-plugins-ugly (x264) or a VA-API driver.',
 };
 
 function sentence(text) {

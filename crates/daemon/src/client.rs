@@ -51,19 +51,81 @@ pub fn spawn_daemon(exe: &Path, verbose: bool) -> io::Result<()> {
     if verbose {
         cmd.arg("--verbose");
     }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().map(drop)
+}
+
+/// The systemd user unit that runs `pinakin daemon` (D90).
+pub const SYSTEMD_UNIT: &str = "pinakin.service";
+
+/// Starts the daemon: through its systemd user unit when that can serve
+/// this client (see [`systemd_can_serve`]), so its logs go to the journal;
+/// otherwise detached, as [`spawn_daemon`] does. The caller waits for the
+/// socket.
+pub fn start_daemon(exe: &Path, verbose: bool) -> io::Result<()> {
+    if systemd_usable() {
+        // A simple service counts as started once it runs, so this is quick,
+        // and a unit that fails to run falls back to the detached start.
+        match systemctl(&["start", SYSTEMD_UNIT]) {
+            Some(_) => {
+                tracing::debug!("starting the daemon with systemctl --user start {SYSTEMD_UNIT}");
+                return Ok(());
+            }
+            None => tracing::debug!("systemctl --user start failed; starting the daemon detached"),
+        }
+    }
+    spawn_daemon(exe, verbose)
+}
+
+/// Runs `systemctl --user ARGS` and returns its output if it succeeded.
+fn systemctl(args: &[&str]) -> Option<String> {
+    let out = Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map(drop)
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn systemd_usable() -> bool {
+    let Some(load_state) = systemctl(&["show", "--property=LoadState", "--value", SYSTEMD_UNIT]) else {
+        return false;
+    };
+    let Some(manager_env) = systemctl(&["show-environment"]) else { return false };
+    let own = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+    systemd_can_serve(
+        load_state.trim(),
+        &manager_env,
+        own("WAYLAND_DISPLAY").as_deref(),
+        own("XDG_RUNTIME_DIR").as_deref(),
+    )
+}
+
+/// Whether the daemon that systemd would start can serve this client: the
+/// unit is installed, the user manager knows the Wayland display (the same
+/// one as ours, if we have one), and it uses our runtime folder, where we
+/// look for the socket. `manager_env` is `systemctl --user show-environment`.
+pub fn systemd_can_serve(
+    load_state: &str,
+    manager_env: &str,
+    own_wayland: Option<&str>,
+    own_runtime: Option<&str>,
+) -> bool {
+    let var = |name: &str| {
+        manager_env.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('=')).filter(|v| !v.is_empty())
+    };
+    let Some(wayland) = var("WAYLAND_DISPLAY") else { return false };
+    load_state == "loaded"
+        && own_wayland.is_none_or(|own| own == wayland)
+        && own_runtime.is_some_and(|own| var("XDG_RUNTIME_DIR") == Some(own))
 }
 
 async fn connect(socket: &Path) -> Result<UnixStream, ClientError> {
     UnixStream::connect(socket).await.map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound
-        | io::ErrorKind::ConnectionRefused
-        | io::ErrorKind::NotADirectory => ClientError::NotRunning,
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::NotADirectory => {
+            ClientError::NotRunning
+        }
         _ => ClientError::Io(e),
     })
 }
@@ -119,5 +181,34 @@ async fn wait_for_socket(socket: &Path, wait: Duration) -> Result<UnixStream, Cl
             Err(ClientError::NotRunning) => return Err(ClientError::Unavailable(wait)),
             Err(e) => return Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::systemd_can_serve;
+
+    const ENV: &str = "HOME=/home/u\nWAYLAND_DISPLAY=wayland-1\nXDG_RUNTIME_DIR=/run/user/1000\n";
+
+    #[test]
+    fn systemd_serves_when_the_unit_and_session_match() {
+        assert!(systemd_can_serve("loaded", ENV, Some("wayland-1"), Some("/run/user/1000")));
+        // A client without a display (an ssh shell) can still use it.
+        assert!(systemd_can_serve("loaded", ENV, None, Some("/run/user/1000")));
+    }
+
+    #[test]
+    fn systemd_is_skipped_otherwise() {
+        // The unit isn't installed.
+        assert!(!systemd_can_serve("not-found", ENV, Some("wayland-1"), Some("/run/user/1000")));
+        // The user manager has no display: the compositor didn't import it.
+        let no_display = "HOME=/home/u\nXDG_RUNTIME_DIR=/run/user/1000\n";
+        assert!(!systemd_can_serve("loaded", no_display, Some("wayland-1"), Some("/run/user/1000")));
+        assert!(!systemd_can_serve("loaded", "WAYLAND_DISPLAY=\n", None, Some("/run/user/1000")));
+        // Another session's display.
+        assert!(!systemd_can_serve("loaded", ENV, Some("wayland-2"), Some("/run/user/1000")));
+        // A different runtime folder (as in the tests): the socket would be elsewhere.
+        assert!(!systemd_can_serve("loaded", ENV, Some("wayland-1"), Some("/tmp/run")));
+        assert!(!systemd_can_serve("loaded", ENV, Some("wayland-1"), None));
     }
 }

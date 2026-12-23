@@ -11,7 +11,7 @@ use pinakin_app::gallery::{self, Item};
 use pinakin_app::settings::{self, Settings};
 use pinakin_app::shortcuts::{self, Bind, Compositor};
 use pinakin_app::status::StatusView;
-use pinakin_app::{Result, UiError, thumbs};
+use pinakin_app::{Result, UiError, autostart, hiding, thumbs};
 use pinakin_core::captures::CaptureKind;
 use pinakin_core::{Capture, Config, Display, Rect};
 use pinakin_daemon::audit;
@@ -75,8 +75,16 @@ pub async fn displays(app: AppHandle) -> Result<Vec<Display>> {
 
 #[tauri::command]
 pub async fn screenshot(app: AppHandle, display: Option<String>, region: Option<Rect>) -> Result<Capture> {
-    let args = ScreenshotArgs { display, region, ..ScreenshotArgs::default() };
-    match daemon(&app, Request::Screenshot(args)).await? {
+    take_screenshot(&app, ScreenshotArgs { display, region, ..ScreenshotArgs::default() }).await
+}
+
+/// Takes a screenshot with the window hidden, so it isn't in the picture
+/// (O12, D91). The window comes back afterwards, also on errors.
+pub async fn take_screenshot(app: &AppHandle, args: ScreenshotArgs) -> Result<Capture> {
+    let window = desktop::main_window(app);
+    let reply =
+        hiding::without_window(window.as_ref(), hiding::SETTLE, daemon(app, Request::Screenshot(args)));
+    match reply.await? {
         Reply::Screenshot(c) => Ok(c),
         _ => Err(unexpected()),
     }
@@ -131,7 +139,8 @@ pub async fn thumbnail(app: AppHandle, path: PathBuf) -> Result<PathBuf> {
     blocking(move || {
         let state = handle.state::<AppState>();
         let file = gallery::owned(&path, &config(&state)?)?;
-        let dir = state.thumbs_dir.as_deref().ok_or_else(|| UiError::new("no_cache_dir", "no cache folder"))?;
+        let dir =
+            state.thumbs_dir.as_deref().ok_or_else(|| UiError::new("no_cache_dir", "no cache folder"))?;
         thumbs::thumbnail(dir, &file)
     })
     .await
@@ -241,7 +250,8 @@ pub fn approvals(state: AppS<'_>) -> Vec<Approval> {
 /// Forgets an agent's approval, so Pinakin asks again next time.
 #[tauri::command]
 pub fn revoke(state: AppS<'_>, client: String) -> Result<Vec<Approval>> {
-    let path = state.approvals_path.as_deref().ok_or_else(|| UiError::new("no_state_dir", "no state folder"))?;
+    let path =
+        state.approvals_path.as_deref().ok_or_else(|| UiError::new("no_state_dir", "no state folder"))?;
     pinakin_daemon::approval::forget(path, &client)
         .map_err(|e| UiError::io(format!("saving {}", path.display()), e))?;
     Ok(approvals(state))
@@ -313,7 +323,7 @@ pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
         env("NIRI_SOCKET").is_some(),
         env("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
     );
-    let snippets = [Compositor::Niri, Compositor::Hyprland, Compositor::Cosmic, Compositor::Gnome]
+    let snippets = shortcuts::SNIPPETS
         .into_iter()
         .map(|c| Snippet { compositor: c, target: shortcuts::target(c), text: shortcuts::snippet(c, &binds) })
         .collect();
@@ -324,7 +334,9 @@ pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
         let found = shortcuts::scan_niri(&config_path);
         shortcuts::annotate(&mut binds, &found);
         let included = std::fs::read_to_string(&config_path)
-            .map(|t| t.lines().any(|l| l.trim_start().starts_with("include") && l.contains(shortcuts::NIRI_FILE)))
+            .map(|t| {
+                t.lines().any(|l| l.trim_start().starts_with("include") && l.contains(shortcuts::NIRI_FILE))
+            })
             .unwrap_or(false);
         niri = Some(NiriSetup {
             file: pinakin_app::contract_home(&file),
@@ -341,14 +353,18 @@ pub fn shortcuts(state: AppS<'_>) -> Result<Shortcuts> {
 #[tauri::command]
 pub fn save_niri_binds(state: AppS<'_>) -> Result<String> {
     let binds = shortcuts::binds(&config(&state)?.hotkeys);
-    let (_, file) = niri_file().ok_or_else(|| UiError::new("shortcuts", "couldn't find niri's config folder"))?;
+    let (_, file) =
+        niri_file().ok_or_else(|| UiError::new("shortcuts", "couldn't find niri's config folder"))?;
     if let Ok(old) = std::fs::read_to_string(&file)
         && !old.starts_with(shortcuts::NIRI_HEADER)
     {
-        return Err(UiError::new("shortcuts", format!(
-            "{} exists and wasn't written by Pinakin, so it was left alone",
-            pinakin_app::contract_home(&file)
-        )));
+        return Err(UiError::new(
+            "shortcuts",
+            format!(
+                "{} exists and wasn't written by Pinakin, so it was left alone",
+                pinakin_app::contract_home(&file)
+            ),
+        ));
     }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| UiError::new("io", e.to_string()))?;
@@ -362,4 +378,23 @@ pub fn save_niri_binds(state: AppS<'_>) -> Result<String> {
 #[tauri::command]
 pub fn theme(state: AppS<'_>) -> Option<String> {
     lock(&state.theme).clone()
+}
+
+fn autostart_path(state: &AppState) -> Result<&Path> {
+    state
+        .autostart_path
+        .as_deref()
+        .ok_or_else(|| UiError::new("no_config_dir", "no config folder; set HOME or XDG_CONFIG_HOME"))
+}
+
+/// Whether the app starts in the tray at login (D92).
+#[tauri::command]
+pub fn autostart(state: AppS<'_>) -> bool {
+    state.autostart_path.as_deref().is_some_and(autostart::is_on)
+}
+
+#[tauri::command]
+pub fn set_autostart(state: AppS<'_>, on: bool) -> Result<bool> {
+    let app = std::env::current_exe().map_err(|e| UiError::io("finding pinakin-app", e))?;
+    autostart::set(autostart_path(&state)?, on, &app)
 }

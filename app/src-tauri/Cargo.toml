@@ -3,6 +3,8 @@ name = "pinakin-app"
 description = "Pinakin's desktop UI"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 # Tauri 2.13 needs a newer compiler than the rest of the workspace.
 rust-version = "1.92"
 

@@ -373,10 +373,118 @@ The growing MP4 changed the folder fingerprint every 2 s. That reloaded the gall
 ### D85. Errors in plain words
 Error codes people are likely to meet (a cancelled or refused share dialog, a missing portal or encoder, private mode, and so on) now get a sentence written for people. Other messages are shown as a capitalised sentence. While the share dialog may be open, a toast tells the user to pick a screen, since the dialog can end up behind other windows.
 
+## M7
+
+Built on 2026-12-23 from the user's M7 brief, which settled four things up front: the licence is `MIT OR Apache-2.0`; packages come in the order .rpm, PKGBUILD, .deb; GStreamer and x264 are never bundled; and openh264enc is the last encoder fallback if it works in the pipeline. Package names below were checked in each distro's repositories on 2026-12-23, in containers: Fedora 44, openSUSE Tumbleweed and Leap 16.0, Arch, Debian 13, Ubuntu 24.04 and 26.04. RPM Fusion and Packman were checked by adding them to a container.
+
+### D86. CI checks formatting, clippy and every test
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`, on Ubuntu 24.04: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked`, the app included. The tests already needed only a private D-Bus, GStreamer's test pattern and ffprobe, so the runner installs `dbus-daemon`, `ffmpeg`, the GStreamer plugin sets and the WebKitGTK headers.
+
+The code had never been run through rustfmt: the defaults would have changed 567 places. `rustfmt.toml` uses the settings that changed the least of the ones tried (`max_width = 110`, `use_small_heuristics = "Max"`: 181 places), and that reformat is its own commit with no code changes.
+
+### D87. Licence: MIT OR Apache-2.0
+`LICENSE-MIT` and `LICENSE-APACHE` are at the root, and every `Cargo.toml` sets `license = "MIT OR Apache-2.0"` through the workspace. The copyright line names "The Pinakin contributors", so it needs no change as people join. The Apache text is the one most Rust crates ship (the terms, without the appendix).
+
+### D88. OpenH264 is the last encoder fallback
+The order is now `vah264enc`, `vah264lpenc`, `x264enc`, `openh264enc`. OpenH264 was checked in the recorder's own pipeline before it was added: a 1080p test pattern at 30 fps encoded in real time, and the MP4 played back at the right frame count. A new test records 2 s through `Recorder` with it and checks the file with ffprobe; it skips itself where openh264enc isn't installed.
+
+OpenH264 takes different settings: `bitrate` is in bit/s rather than kbit/s, the keyframe interval is `gop-size`, and it is set to `rate-control=bitrate`, `usage-type=screen` and `complexity=low`. It only takes I420, which the existing `videoconvert` before the encoder provides. It is the slowest of the four: in the check above it used a bit over one core at 1080p30, so it stays last.
+
+It matters most on Fedora and openSUSE, whose default repositories have no x264, and on Debian and Ubuntu, where it comes with `gstreamer1.0-plugins-bad`.
+
+### D89. `encoder_unavailable` names the package to install
+The message now reads `/etc/os-release` and names the package for that distro, with the command:
+
+| Family | Named first | Also named |
+| --- | --- | --- |
+| Fedora | `gstreamer1-plugin-openh264` (Fedora's repos; its library is in Fedora's Cisco repo, on by default) | `gstreamer1-plugins-ugly` from RPM Fusion, for x264enc |
+| Arch | `gst-plugins-ugly` (x264enc) | |
+| Debian, Ubuntu | `gstreamer1.0-plugins-ugly` (x264enc) | |
+| openSUSE | `libopenh264-8` from openSUSE's openh264 repository (the one in the main repository is a stub) | `gstreamer-plugins-ugly-codecs` from Packman, for x264enc |
+| Other | the plugin set that has x264enc or openh264enc | |
+
+`install.sh` gives the same advice when it finds no encoder after installing.
+
+### D90. The daemon has a systemd user unit, used when it can serve the client
+`packaging/systemd/pinakin.service` runs `pinakin daemon` as a simple service, `PartOf` and `After` `graphical-session.target`, with `Restart=on-failure` and 20 s to stop (a recording gets 10 s to finish its file). It isn't enabled by default; `systemctl --user enable pinakin` starts it with the session. Packages install it in `/usr/lib/systemd/user/`, and `install.sh` in `~/.local/share/systemd/user/` with `ExecStart` pointing at its own copy of `pinakin`.
+
+When the daemon isn't running, the CLI, the MCP server and the app now call `client::start_daemon`. It runs `systemctl --user start pinakin.service` when all of these hold, and otherwise starts the daemon detached as before (D15):
+- the unit is loaded (`LoadState=loaded`);
+- the user manager's environment has `WAYLAND_DISPLAY`, the same one as the client's when the client has one;
+- the manager's `XDG_RUNTIME_DIR` is the client's, since that is where the client looks for the socket. This also keeps the integration tests, which use a temporary runtime folder, on the detached start.
+
+`systemctl start` waits for the job, which for a simple service ends as soon as the process runs. A unit that fails to run therefore falls back to the detached start, rather than leaving the client waiting 5 s.
+
+Under systemd, stderr goes to the journal: the daemon sees `JOURNAL_STREAM` and logs at `info` without colours or its own timestamps. This closes O2 wherever the unit is used. `--verbose` doesn't reach a daemon started by systemd; set `RUST_LOG=debug` in a drop-in instead.
+
+Checked on Fedora 44 with niri, with the unit pointing at a debug build: `pinakin private off` started the daemon through systemd in 0.11 s; the journal showed its log lines; `systemctl --user stop` stopped it cleanly; and with the unit removed, the same command started it detached again.
+
+### D91. The window hides while it takes a screenshot (closes O12)
+A screenshot from the window, or from the tray while the window is open, now hides the window, waits 250 ms for the compositor to redraw, captures, and shows the window again. A drop guard shows it again on success, on error, and if the capture is cancelled. A window that is hidden or minimized is left alone. Unit tests cover the order and all three endings with a fake window. Recordings don't hide the window: it shows the timer and the Stop button, and a recording of the window's own monitor is what the user chose.
+
+Not yet checked on screen; see the release checklist.
+
+### D92. Starting in the tray at login is a switch, off by default
+Settings › General › Startup writes or removes `~/.config/autostart/io.github.youngoat911.pinakin.desktop`, which runs `pinakin-app --hidden`. The file is the setting; it isn't in `config.toml`, because the desktop reads it and other tools may remove it. An entry with `Hidden=true` counts as off.
+
+`--hidden` starts the app without showing its window. The window is now created hidden and shown in `setup`, unless `--hidden` was given and a tray host is running. Without a tray, the window shows anyway, so the app can't start unreachable. A second `--hidden` launch leaves the running app alone.
+
+niri runs XDG autostart entries through systemd's generator (its unit wants `xdg-desktop-autostart.target`). Hyprland doesn't by itself; the docs and `config/hyprland.conf` give `exec-once = pinakin-app --hidden`. COSMIC isn't checked yet.
+
+### D93. Every package installs the same files
+`packaging/stage.sh` installs a release build into a staging root, and the spec, the PKGBUILD and the .deb builder all call it:
+
+| Path | What |
+| --- | --- |
+| `/usr/bin/pinakin`, `/usr/bin/pinakin-app` | the programs |
+| `/usr/share/applications/io.github.youngoat911.pinakin.desktop` | the menu entry (`Exec=pinakin-app`) |
+| `/usr/share/icons/hicolor/{32x32,128x128,256x256,512x512}/apps/pinakin.png` | icons |
+| `/usr/lib/systemd/user/pinakin.service` | the daemon's unit (D90) |
+| `/usr/share/pinakin/examples/` | `niri.kdl`, `hyprland.lua`, `hyprland.conf` and `portals/*.conf` (D96, D99) |
+
+The examples are not in `/usr/share/doc`, which minimal Debian and Ubuntu systems leave out. Licences go where each format expects them: `%license` for rpm, `/usr/share/licenses/pinakin/` for Arch, and `/usr/share/doc/pinakin/copyright` (machine-readable format) for the .deb. Release builds carry no debug info, so the rpm has no debuginfo package.
+
+### D94. Package dependencies
+GStreamer, its plugins and the encoders come from the distro (the brief). The rule: the plugins the pipeline needs, the portal, and the tray library are hard dependencies. An encoder is a hard dependency only where the default repositories have it and the format has no weak dependencies (Arch). Elsewhere it is a weak one (`Recommends`), which dnf, zypper and apt install by default but which never blocks an install. Encoders outside the default repositories are left to the docs.
+
+Libraries the programs link come from each format's own tools (rpm's automatic requires, `dpkg-shlibdeps`), except on Arch, where they are listed. The tray library is loaded at run time, so it is listed everywhere.
+
+| Needed for | Fedora | openSUSE | Arch | Debian, Ubuntu |
+| --- | --- | --- | --- | --- |
+| convert, rate, GL, test pattern, decodebin | `gstreamer1-plugins-base` | `gstreamer-plugins-base` | `gst-plugins-base-libs` | `gstreamer1.0-plugins-base`, `gstreamer1.0-gl` |
+| `mp4mux`, `videocrop` | `gstreamer1-plugins-good` | `gstreamer-plugins-good` | `gst-plugins-good` | `gstreamer1.0-plugins-good` |
+| `h264parse`, VA | `gstreamer1-plugins-bad-free` | `gstreamer-plugins-bad` (also openh264enc) | `gst-plugins-bad` (also openh264enc) | `gstreamer1.0-plugins-bad` (also openh264enc) |
+| `pipewiresrc` | `pipewire-gstreamer` | `gstreamer-plugin-pipewire` | `gst-plugin-pipewire` | `gstreamer1.0-pipewire` |
+| tray | `libayatana-appindicator-gtk3` | `libayatana-appindicator3-1` | `libayatana-appindicator` | `libayatana-appindicator3-1` |
+| encoder, weak or hard | Recommends `gstreamer1-plugin-openh264` | (through `-bad`) | depends `gst-plugins-ugly` | Recommends `gstreamer1.0-plugins-ugly`, `gstreamer1.0-libav` |
+| optional | x264: RPM Fusion | x264: Packman | `gst-plugin-va`, `gst-libav`, portal backends | |
+
+All of them also need `xdg-desktop-portal`. The portal backend isn't a dependency: which one is right depends on the compositor, and the README lists them.
+
+### D95. Packages are built and install-tested in clean containers
+`packaging/build-package.sh rpm|arch|deb OUTDIR` builds a package as root in a clean container of the target distro, from a copy of the source without `target/`. `packaging/test-install.sh PACKAGE` installs it in another clean container, checks it and removes it. `.github/workflows/packages.yml` runs both with docker on every pull request; the same commands work locally with podman.
+
+- **rpm** builds on Fedora 44, openSUSE Tumbleweed and openSUSE Leap 16.0, from one spec with `%if 0%{?suse_version}` blocks. Each rpm installs only on the distro it was built on.
+- **Arch** builds with `makepkg -s` as an unprivileged user. The PKGBUILD's source is the GitHub release tarball with `sha256sums=('SKIP')`; CI puts a tarball of the current source under that name, so makepkg doesn't download it. The real checksum goes in at release.
+- **deb** builds once, on Ubuntu 24.04, the oldest supported release, so its glibc and library versions are the lowest. It is tested on Debian 13 and Ubuntu 24.04 and 26.04. Debian 13 has Rust 1.85 and Ubuntu 24.04 has 1.75, both older than the app's 1.92, so the build installs Rust with rustup when the distro's is too old.
+
+The install test checks that the package installs with only the distro's repositories, that `pinakin --version` and `pinakin-app --version` run, that `ldd` finds every library, that the tray library is present, that the files from D93 are there, that every GStreamer element Pinakin creates exists, that a software H.264 encoder encodes a test pattern to MP4 and that the file decodes again, and that removing the package removes the files. The test pattern is NV12, as the recorder hands every encoder: with no format, Arch's x264, built for 10-bit, picked High 4:4:4 10-bit, which only `gst-libav` decodes. Pinakin's own output, High profile 4:2:0 8-bit from x264 and Constrained Baseline from OpenH264, decodes on Arch with `openh264dec` from `gst-plugins-bad`, so `gst-libav` stays optional there. It cannot check screen capture: a container has no compositor, portal or screen. Capture is never reported as tested from a container.
+
+### D96. The `config/` examples
+`config/niri.kdl` and `config/hyprland.conf` (and, since D99, `config/hyprland.lua`) hold the app's default binds (Super+Shift+S, Super+Alt+V, Super+Shift+X, Super+Shift+O), in the same lines Settings › Shortcuts writes; a test fails if they drift. `config/portals/` has `niri-portals.conf`, `hyprland-portals.conf` and `cosmic-portals.conf` with the contents those compositors' packages ship (read from openSUSE Tumbleweed's niri 26.04, hyprland 0.57.2 and xdg-desktop-portal-cosmic), plus comments on when a copy is needed. They are named as xdg-desktop-portal looks for them (`<desktop>-portals.conf`), replacing the README's old `portals.conf.example`.
+
+### D97. Docs
+`docs/install.md` (packages, encoders per distro, how the daemon starts, autostart), `docs/compositors.md` (portals and binds), `docs/mcp.md` (connecting agents, tools, the errors agents see) and `docs/privacy.md`. The privacy page says, as the brief asks, that approval is a guardrail and not a security boundary: client names are self-reported, and a program running as the user can call the CLI or edit the config. It states exactly what `agent_approval = "never"` does: it never prompts and never reads or writes `approvals.json`, so any agent that passes the scope rule can capture; private mode, the scope rule and the audit log still apply. It also says that private mode resets to the config value when the daemon restarts. `docs/release-checklist.md` has one table per distro and compositor.
+
+### D99. Hyprland 0.57 reads only Lua, so the binds come in both formats
+Hyprland 0.57.0 (2026-10-28) removed its old config format ("config: remove legacy config support", hyprwm/Hyprland#15539); `example/` at the v0.57.2 tag holds only `hyprland.lua`. Arch and openSUSE Tumbleweed ship 0.57.2, while Ubuntu 26.04 ships 0.53.3, which reads only `hyprland.conf`. So `config/hyprland.conf` from D96 does nothing on current Hyprland.
+
+Settings › Shortcuts now offers two Hyprland snippets: `hyprland`, in Lua, one `hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))` per action, for a file `~/.config/hypr/pinakin.lua` loaded with `require("pinakin")` (as the v0.57.2 example config shows for split files), and `hyprland_conf`, the old `bind =` lines for 0.56 and older. The UI was left alone while it is being reworked, so the second chip shows its id, `hyprland_conf`, rather than a name (O23). `config/hyprland.lua` joins `config/hyprland.conf`, and the packages install both. The start-up commands move to `hl.on("hyprland.start", function() hl.exec_cmd(...) end)`, also from the v0.57.2 example. The test that keeps the examples in step with the app covers all three files. None of this has run on Hyprland yet.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
-- **O2. An auto-started daemon's logs are discarded.** Its stderr is closed (D15), so logs are lost until the systemd unit in M7 sends them to the journal. Run `pinakin daemon --verbose` by hand to debug.
+- **O2. A daemon started without systemd discards its logs.** *Mostly closed by D90.* When the unit is installed and systemd has the session's `WAYLAND_DISPLAY`, the daemon logs to the journal (`journalctl --user -u pinakin`). The detached fallback still closes stderr (D15): on Hyprland without the `dbus-update-activation-environment` line, and on a source install without the unit. Run `pinakin daemon --verbose` by hand to debug there.
 - **O3. Mixed-scale monitors are untested.** Scoped screenshots are refused when display scales differ or are unknown. This needs a real two-monitor check with different scales before a safe mapping can be supported.
 - **O4. The monitor layout is read per request, not cached.** The Wayland query runs for each display or region capture. That's cheap and always current. Revisit only if it shows up in profiles.
 - **O5. M3 is not yet checked on a real screen.** On niri, `pinakin toggle` reached the portal's picker dialog (CreateSession and SelectSources succeeded), but nobody was there to choose a monitor, so it timed out. The exit criterion (a 60 s recording plays at the correct speed) must be run by hand on niri, Hyprland and COSMIC. See "Manual M3 check" below.
@@ -386,9 +494,16 @@ Error codes people are likely to meet (a cancelled or refused share dialog, a mi
 - **O9.** *Closed by D42.*
 - **O10. M4 is not yet checked with a live agent.** The user waived this for now (2026-12-21) to go on to M5 and M6. The automated tests cover every tool. The exit criterion still has to be run by hand: the agent captures a screenshot, sees the image, and makes a UI change that shows in the next capture. Run it with Claude Code first, then Codex, which is not installed on the build machine. See "Manual M4 check" below.
 - **O11. M5's approval prompt is not yet checked on a real notification server.** The tests use a mock. The build machine runs noctalia, which reports action buttons. See "Manual M5 check" below.
-- **O12. The window's Capture button captures the window too.** The window stays in front while the portal takes the shot. Keybinds and the tray don't have this problem. A later change could hide the window first.
+- **O12.** *Closed by D91.* Checked by unit tests of the order (hide, wait, capture, show, also on errors). Not yet checked on a real screen: see S7 in the release checklist.
 - **O13. M6 is checked on niri only.** Since D79–D85, recording, the dropdowns, shortcut detection and the Settings pages were checked again in the installed release build on Fedora 44 with niri 26.04. Hyprland and COSMIC still need the "Manual M6 check" below. The recording state of the tray was checked by a unit test, not on screen, to avoid recording the build machine's screen.
+- **O15. The packages are not signed, and there is no repository.** CI builds them as artifacts only. Signing and a repository (COPR, the AUR, an apt repo or OBS) are for a release after M7.
+- **O16. The .deb's Maintainer field is a placeholder.** It reads "Pinakin contributors <https://github.com/youngoat911/pinakin/issues>", which is not an email address. Lintian would complain; dpkg accepts it. Set a real address before publishing.
+- **O17. The PKGBUILD skips its checksum.** `sha256sums=('SKIP')` is fine for a tarball CI makes from the checkout. A release tarball needs a real sum before it goes to the AUR.
+- **O18. COSMIC is unverified for autostart and the systemd environment.** Whether cosmic-session runs XDG autostart entries, and whether it imports `WAYLAND_DISPLAY` into systemd's user environment, is not checked. Without it, the daemon falls back to the detached start (D90) and the tray switch does nothing until the user adds the app to COSMIC's startup applications.
+- **O19. Leap 16.0's niri is 0.1.9, and it has no Hyprland or COSMIC.** The package installs and runs there, but nothing about those compositors on Leap is tested.
+- **O20. Hyprland is not in Fedora's repositories.** Users get it from a COPR; Pinakin's packages don't depend on any compositor, so this only affects the release checklist.
 - **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
+- **O23. Two strings in Settings are out of date since D99.** The second Hyprland chip in Shortcuts reads `hyprland_conf`; it should say "Hyprland 0.56 or older". The caption under "Start in the tray" says to add `exec-once = pinakin-app --hidden` to hyprland.conf, which Hyprland 0.57 no longer reads; it should point to `hl.on("hyprland.start", …)` in hyprland.lua, as docs/compositors.md does. Both are in `app/ui/js/pages/settings.js` and were left for the UI rework.
 
 ## Manual M3 check
 

@@ -148,13 +148,7 @@ fn save(path: &Path, remembered: &Remembered) -> io::Result<()> {
     }
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(remembered).map_err(io::Error::other)?;
-    OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?
-        .write_all(&bytes)?;
+    OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?.write_all(&bytes)?;
     fs::rename(tmp, path)
 }
 
@@ -170,7 +164,12 @@ fn unavailable(detail: impl std::fmt::Display) -> ErrorReply {
 
 /// Shows a notification with Allow and Deny, and waits for the answer.
 /// Dismissing it counts as Deny; no answer within `timeout` is an error.
-async fn ask(conn: &zbus::Connection, summary: &str, body: &str, timeout: Duration) -> Result<bool, ErrorReply> {
+async fn ask(
+    conn: &zbus::Connection,
+    summary: &str,
+    body: &str,
+    timeout: Duration,
+) -> Result<bool, ErrorReply> {
     let proxy = zbus::Proxy::new(conn, BUS_NAME, PATH, INTERFACE).await.map_err(unavailable)?;
     let caps: Vec<String> = proxy.call("GetCapabilities", &()).await.map_err(unavailable)?;
     if !caps.iter().any(|c| c == "actions") {

@@ -44,10 +44,8 @@ pub fn sources(entries: &[Entry]) -> HashMap<PathBuf, Source> {
     for e in entries {
         let Outcome::Ok(result) = &e.result else { continue };
         let Some(path) = result.get("path").and_then(|p| p.as_str()) else { continue };
-        map.entry(PathBuf::from(path)).or_insert_with(|| Source {
-            agent: e.kind == ClientKind::Agent,
-            name: e.client.clone(),
-        });
+        map.entry(PathBuf::from(path))
+            .or_insert_with(|| Source { agent: e.kind == ClientKind::Agent, name: e.client.clone() });
     }
     map
 }
@@ -103,10 +101,8 @@ pub fn owned(path: &Path, config: &Config) -> Result<PathBuf> {
     if captures::kind_of(&real).is_none() || !real.is_file() {
         return Err(refuse());
     }
-    let inside = dirs(config)
-        .iter()
-        .filter_map(|d| d.canonicalize().ok())
-        .any(|d| real.parent() == Some(d.as_path()));
+    let inside =
+        dirs(config).iter().filter_map(|d| d.canonicalize().ok()).any(|d| real.parent() == Some(d.as_path()));
     if inside { Ok(real) } else { Err(refuse()) }
 }
 
@@ -158,7 +154,12 @@ mod tests {
     fn a_recording_belongs_to_whoever_started_it() {
         let rec = "/v/pinakin-2026-12-21_14-10-03.mp4";
         let entries = [
-            entry(ClientKind::Agent, "claude-code", "record_start", Outcome::Ok(json!({"id": "x", "path": rec}))),
+            entry(
+                ClientKind::Agent,
+                "claude-code",
+                "record_start",
+                Outcome::Ok(json!({"id": "x", "path": rec})),
+            ),
             entry(ClientKind::User, "cli", "stop", Outcome::Ok(json!({"path": rec, "duration_secs": 4.0}))),
             entry(
                 ClientKind::Agent,

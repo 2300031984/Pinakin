@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pinakin
+GenericName=Screen recorder
+Comment=Screenshots and screen recordings, for you and your AI agents
+Exec=pinakin-app
+Icon=pinakin
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=screenshot;screen;recording;capture;mcp;agent;
+StartupWMClass=pinakin-app

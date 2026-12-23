@@ -2,7 +2,7 @@
 
 A screen recorder and screenshot tool for Linux Wayland, written in Rust. AI agents such as Claude Code and Codex can capture real screenshots and recordings of the app over MCP, so they can see their own UI work without anyone pasting images.
 
-> **Status:** early development. Milestones M1 (core screenshot), M2 (daemon and IPC) and M3 (recording) are merged to `main`. M4 (MCP server) is in review, M5 (consent, privacy, audit) is built on top of it, and M6 (the desktop app) on top of M5.
+> **Status:** early development. Milestones M1 to M6 are merged to `main`. M7 (packages, systemd unit, docs) is in review. It has been used day to day only on Fedora 44 with niri; see [docs/release-checklist.md](docs/release-checklist.md) for what has been checked where.
 
 ## Features (planned for v1)
 
@@ -49,9 +49,9 @@ Package names differ by distro. Search your package manager if a name doesn't ma
 
 ## Installation
 
-> Packages are not published yet. The install script builds Pinakin from source.
+Packages for Fedora, openSUSE, Arch and Debian/Ubuntu are built by CI but not yet published. [docs/install.md](docs/install.md) covers installing them, the video encoders each distro offers, and how the daemon starts. Until a release, the install script builds Pinakin from source.
 
-One command installs everything: the system packages (it asks for your password), Rust if needed, then `pinakin`, the `pinakin-app` window and a menu entry in `~/.local`. It works on Arch, Fedora, Debian/Ubuntu and openSUSE.
+One command installs everything: the system packages (it asks for your password), Rust if needed, then `pinakin`, the `pinakin-app` window, a menu entry and the daemon's systemd user unit in `~/.local`. It works on Arch, Fedora, Debian/Ubuntu and openSUSE.
 
 ```sh
 git clone https://github.com/youngoat911/pinakin.git && cd pinakin && ./packaging/install.sh
@@ -91,17 +91,17 @@ pinakin shot        # take a screenshot
 pinakin toggle      # start or stop a recording
 pinakin private     # switch private mode (or: private on | private off)
 pinakin daemon      # run the background service
-pinakin mcp         # run the MCP server for agents (M4)
+pinakin mcp         # run the MCP server for agents
 pinakin status      # show daemon and recording state
 ```
 
-Commands marked with a milestone are not available until that milestone is merged.
 
 ### Desktop app
 
 ```sh
 pinakin-app            # open the window (a second run shows the open one)
 pinakin-app --toggle   # show or hide the window, for a keybind
+pinakin-app --hidden   # start in the tray, for autostart
 ```
 
 The window has four pages:
@@ -135,7 +135,14 @@ binds {
 }
 ```
 
-**Hyprland** (`~/.config/hypr/hyprland.conf`):
+**Hyprland 0.57 and newer** read only Lua. Save the binds as `~/.config/hypr/pinakin.lua` and add `require("pinakin")` to `hyprland.lua`:
+
+```lua
+hl.bind("SUPER + SHIFT + S", hl.dsp.exec_cmd("pinakin shot"))
+hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("pinakin toggle"))
+```
+
+**Hyprland 0.56 and older** (`~/.config/hypr/hyprland.conf`):
 
 ```
 bind = $mainMod SHIFT, S, exec, pinakin shot
@@ -150,7 +157,7 @@ On Hyprland and COSMIC, check for clashes with your existing binds first. Settin
 
 ### Portal backends
 
-Choose the backend in `~/.config/xdg-desktop-portal/portals.conf`. Examples are in `config/portals.conf.example`.
+Each compositor's package normally ships its portal config. Copies, with notes, are in [`config/portals/`](config/portals); [docs/compositors.md](docs/compositors.md) explains when you need one.
 
 | Compositor | Backend                       | Entry                  |
 | ---------- | ----------------------------- | ---------------------- |
@@ -198,7 +205,7 @@ command = "pinakin"
 args = ["mcp"]
 ```
 
-Add `--scope user` to the Claude Code command to make the server available in every project. Check each client's documentation for the current syntax. The server starts the daemon on its first tool call.
+Add `--scope user` to the Claude Code command to make the server available in every project. Check each client's documentation for the current syntax. The server starts the daemon on its first tool call. More, including the errors agents may see: [docs/mcp.md](docs/mcp.md).
 
 Tools:
 
@@ -218,7 +225,9 @@ Agents must pass a `display` or `region`, unless you set `agent_full_display = t
 
 ## Privacy
 
-The capture indicator in the tray and UI arrives in M6. Until then, `pinakin status` shows what is being captured, and for whom.
+The full privacy model, including what each setting does, is in [docs/privacy.md](docs/privacy.md).
+
+**Approval is a guardrail, not a security boundary.** Client names are self-reported, and any program running as you can call the CLI or edit the config. To keep an agent out for sure, run it as another user or in a sandbox.
 
 - Captures happen only through the desktop portal, so the compositor asks for consent.
 - **Private mode** blocks all capture from any source: `pinakin private on`, or bind `pinakin private` to a key. Switching it on stops a running recording.
@@ -236,6 +245,7 @@ Limitation: on Wayland, apps cannot identify each other's windows. Pinakin canno
 cargo build           # build all crates except the app
 cargo test            # run unit and integration tests
 cargo clippy          # lint
+cargo fmt             # format (CI checks it, with rustfmt.toml)
 cargo run -p pinakin-app   # build and run the desktop app
 cargo test --workspace     # include the app's tests
 ```
@@ -251,8 +261,8 @@ pinakin/
 │   └── cli/       # command-line entry point
 ├── app/           # Tauri UI: src-tauri/ (Rust) and ui/ (HTML, CSS, JS)
 ├── config/        # example compositor binds and portals config
-├── packaging/     # install.sh (distro packages come in M7)
-└── docs/
+├── packaging/     # install.sh, the rpm spec, PKGBUILD, .deb builder, systemd unit
+└── docs/          # install, compositors, MCP, privacy, decisions, release checklist
 ```
 
 ## Roadmap
@@ -260,10 +270,10 @@ pinakin/
 - [x] M1: core screenshot (merged to `main`)
 - [x] M2: daemon and IPC (merged to `main`)
 - [x] M3: recording (merged to `main`)
-- [ ] M4: MCP server (in review)
-- [ ] M5: consent, privacy, audit (in review)
-- [ ] M6: UI (in review)
-- [ ] M7: packaging and docs
+- [x] M4: MCP server (merged to `main`)
+- [x] M5: consent, privacy, audit (merged to `main`)
+- [x] M6: UI (merged to `main`)
+- [ ] M7: packaging and docs (in review)
 
 ## Contributing
 
@@ -275,4 +285,4 @@ Audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing,
 
 ## License
 
-Proposed: `MIT OR Apache-2.0`, pending confirmation before the first release. GStreamer plugins, including the x264 encoder plugin, have their own licence terms that affect how packages are distributed.
+Pinakin is licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. The packages don't bundle GStreamer or any encoder: they use your distro's, under those packages' own licences.

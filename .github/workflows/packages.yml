@@ -1,0 +1,76 @@
+# Builds the .rpm, Arch and .deb packages in clean containers, then installs
+# each one in clean containers of the distros it is for, runs the checks in
+# packaging/test-install.sh, and removes it (D95). Containers have no
+# compositor or screen, so this never tests capture; see
+# docs/release-checklist.md for the checks done by hand.
+name: Packages
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: fedora-44, image: "fedora:44", kind: rpm }
+          - { name: opensuse-tumbleweed, image: "registry.opensuse.org/opensuse/tumbleweed:latest", kind: rpm }
+          - { name: opensuse-leap-16, image: "registry.opensuse.org/opensuse/leap:16.0", kind: rpm }
+          - { name: arch, image: "archlinux:latest", kind: arch }
+          - { name: deb, image: "ubuntu:24.04", kind: deb }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build in ${{ matrix.image }}
+        run: |
+          mkdir -p dist
+          docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out -w /src "${{ matrix.image }}" \
+            packaging/build-package.sh ${{ matrix.kind }} /out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  install:
+    name: install on ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "fedora:44", pkg: fedora-44 }
+          - { image: "registry.opensuse.org/opensuse/tumbleweed:latest", pkg: opensuse-tumbleweed }
+          - { image: "registry.opensuse.org/opensuse/leap:16.0", pkg: opensuse-leap-16 }
+          - { image: "archlinux:latest", pkg: arch }
+          - { image: "debian:trixie", pkg: deb }
+          - { image: "ubuntu:24.04", pkg: deb }
+          - { image: "ubuntu:26.04", pkg: deb }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkg-${{ matrix.pkg }}
+          path: dist
+
+      - name: Install, check and remove
+        run: |
+          pkg="$(ls dist/ | head -n1)"
+          docker run --rm -v "$PWD":/src:ro -w /src "${{ matrix.image }}" \
+            packaging/test-install.sh "dist/$pkg"

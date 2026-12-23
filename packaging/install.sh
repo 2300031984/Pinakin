@@ -130,14 +130,21 @@ need_sudo() {
 bindir="${prefix}/bin"
 appdir="${prefix}/share/applications"
 icondir="${prefix}/share/icons/hicolor/512x512/apps"
+# The daemon's systemd user unit (D90), where the user manager looks for it.
+unitdir="${XDG_DATA_HOME:-${HOME}/.local/share}/systemd/user"
 
 # ---------- Uninstall ----------
 
 if [ "$uninstall" = 1 ]; then
   bold "Removing Pinakin from ${prefix}"
+  if [ -f "${unitdir}/pinakin.service" ] && command -v systemctl >/dev/null; then
+    # Stopping lets a running recording finish its file.
+    systemctl --user disable --now pinakin.service >/dev/null 2>&1 || true
+  fi
   rm -f "${bindir}/pinakin" "${bindir}/pinakin-app" \
-    "${appdir}/io.github.youngoat911.pinakin.desktop" "${icondir}/pinakin.png"
-  ok "Removed pinakin, pinakin-app and the menu entry"
+    "${appdir}/io.github.youngoat911.pinakin.desktop" "${icondir}/pinakin.png" "${unitdir}/pinakin.service"
+  command -v systemctl >/dev/null && systemctl --user daemon-reload >/dev/null 2>&1 || true
+  ok "Removed pinakin, pinakin-app, the menu entry and the systemd unit"
   info "Your captures, config (~/.config/pinakin) and logs (~/.local/state/pinakin) are kept."
   exit 0
 fi
@@ -173,7 +180,7 @@ packages() {
       [ "$with_app" = 1 ] && echo webkit2gtk4.1-devel libsoup3-devel libappindicator-gtk3 ;;
     debian)
       echo git build-essential pkg-config curl libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-        gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-pipewire \
+        gstreamer1.0-gl gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-pipewire \
         xdg-desktop-portal
       [ "$with_app" = 1 ] && echo libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-1 ;;
     suse)
@@ -301,6 +308,13 @@ crates=(-p pinakin-cli)
 step "Building Pinakin (a few minutes the first time)" cargo build --release --locked "${crates[@]}"
 
 install -Dm755 target/release/pinakin "${bindir}/pinakin"
+# The unit runs this copy of pinakin, wherever --prefix put it.
+mkdir -p "$unitdir"
+sed "s|^ExecStart=/usr/bin/pinakin |ExecStart=${bindir}/pinakin |" packaging/systemd/pinakin.service \
+  > "${unitdir}/pinakin.service"
+if command -v systemctl >/dev/null && systemctl --user daemon-reload >/dev/null 2>&1; then
+  ok "Installed the systemd user unit (logs: journalctl --user -u pinakin)"
+fi
 if [ "$with_app" = 1 ]; then
   install -Dm755 target/release/pinakin-app "${bindir}/pinakin-app"
   install -Dm644 app/src-tauri/icons/icon.png "${icondir}/pinakin.png"
@@ -327,8 +341,15 @@ fi
 # ---------- Checks ----------
 
 if command -v gst-inspect-1.0 >/dev/null && ! gst-inspect-1.0 x264enc >/dev/null 2>&1 \
-  && ! gst-inspect-1.0 vah264enc >/dev/null 2>&1; then
-  warn "No H.264 encoder found: recordings need x264enc (GStreamer plugins-ugly) or vah264enc (a VA-API driver)."
+  && ! gst-inspect-1.0 vah264enc >/dev/null 2>&1 && ! gst-inspect-1.0 openh264enc >/dev/null 2>&1; then
+  case "$family" in
+    fedora) hint="gstreamer1-plugin-openh264, or gstreamer1-plugins-ugly from RPM Fusion" ;;
+    arch) hint="gst-plugins-ugly" ;;
+    debian) hint="gstreamer1.0-plugins-ugly" ;;
+    suse) hint="libopenh264-8 from openSUSE's openh264 repository, or gstreamer-plugins-ugly-codecs from Packman" ;;
+    *) hint="the GStreamer plugin with x264enc or openh264enc" ;;
+  esac
+  warn "No H.264 encoder found, so recording won't work. Install ${hint}."
 fi
 case ":${PATH}:" in
   *":${bindir}:"*) ;;

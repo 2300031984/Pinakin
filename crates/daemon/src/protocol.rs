@@ -304,10 +304,7 @@ pub struct ErrorReply {
 
 impl ErrorReply {
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
-        ErrorReply {
-            code: code.into(),
-            message: message.into(),
-        }
+        ErrorReply { code: code.into(), message: message.into() }
     }
 }
 
@@ -341,11 +338,8 @@ mod tests {
         );
         assert_eq!(serde_json::to_value(Request::Status).unwrap(), json!({"cmd": "status"}));
         assert_eq!(
-            serde_json::to_value(Request::RecordStart(RecordArgs {
-                fps: Some(60),
-                ..Default::default()
-            }))
-            .unwrap(),
+            serde_json::to_value(Request::RecordStart(RecordArgs { fps: Some(60), ..Default::default() }))
+                .unwrap(),
             json!({"cmd": "record_start", "display": null, "region": null, "fps": 60, "dir": null})
         );
         assert_eq!(
@@ -356,20 +350,16 @@ mod tests {
 
     #[test]
     fn listing_and_frames_have_a_stable_wire_format() {
-        assert_eq!(
-            serde_json::to_value(Request::ListDisplays).unwrap(),
-            json!({"cmd": "list_displays"})
-        );
+        assert_eq!(serde_json::to_value(Request::ListDisplays).unwrap(), json!({"cmd": "list_displays"}));
         let req: Request =
             serde_json::from_str(r#"{"cmd":"list_captures","kind":"recording","limit":3}"#).unwrap();
         assert_eq!(
             req,
             Request::ListCaptures(ListArgs { limit: Some(3), kind: Some(CaptureKind::Recording) })
         );
-        let req: Request = serde_json::from_str(
-            r#"{"cmd":"extract_frames","path":"/v/a.mp4","timestamps":[0,1.5]}"#,
-        )
-        .unwrap();
+        let req: Request =
+            serde_json::from_str(r#"{"cmd":"extract_frames","path":"/v/a.mp4","timestamps":[0,1.5]}"#)
+                .unwrap();
         assert_eq!(
             req,
             Request::ExtractFrames(FramesArgs {
@@ -412,10 +402,9 @@ mod tests {
         assert_eq!(serde_json::to_value(&env).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Envelope>(wire).unwrap(), env);
 
-        let env: Envelope = serde_json::from_str(
-            r#"{"client":{"kind":"user","name":"cli"},"cmd":"record_start","fps":60}"#,
-        )
-        .unwrap();
+        let env: Envelope =
+            serde_json::from_str(r#"{"client":{"kind":"user","name":"cli"},"cmd":"record_start","fps":60}"#)
+                .unwrap();
         assert_eq!(env.client, Client::user("cli"));
         assert_eq!(env.request, Request::RecordStart(RecordArgs { fps: Some(60), ..Default::default() }));
 

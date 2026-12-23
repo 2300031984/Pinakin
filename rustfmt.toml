@@ -1,0 +1,3 @@
+# The code style from before rustfmt ran in CI: the smallest change (D86).
+max_width = 110
+use_small_heuristics = "Max"

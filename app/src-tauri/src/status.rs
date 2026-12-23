@@ -101,7 +101,12 @@ mod tests {
             uptime_secs: 5,
             captures_pending: 0,
             recordings: if recording {
-                vec![ActiveRecording { id: "r".into(), path: PathBuf::from("/v/r.mp4"), fps: 30, elapsed_secs: 1.0 }]
+                vec![ActiveRecording {
+                    id: "r".into(),
+                    path: PathBuf::from("/v/r.mp4"),
+                    fps: 30,
+                    elapsed_secs: 1.0,
+                }]
             } else {
                 Vec::new()
             },

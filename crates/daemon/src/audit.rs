@@ -183,13 +183,7 @@ pub fn prune_before(path: &Path, cutoff: DateTime<FixedOffset>) -> io::Result<us
         return Ok(0);
     }
     let tmp = path.with_extension("jsonl.tmp");
-    OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?
-        .write_all(&kept)?;
+    OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?.write_all(&kept)?;
     fs::rename(&tmp, path)?;
     Ok(dropped)
 }
@@ -241,10 +235,8 @@ mod tests {
     }
 
     fn shot_entry(day: u32) -> Entry {
-        let request = Request::Screenshot(ScreenshotArgs {
-            display: Some("eDP-1".into()),
-            ..Default::default()
-        });
+        let request =
+            Request::Screenshot(ScreenshotArgs { display: Some("eDP-1".into()), ..Default::default() });
         let result = Ok(Reply::Screenshot(Capture {
             path: "/p/pinakin-1.png".into(),
             width: 10,
@@ -318,11 +310,7 @@ mod tests {
         let path = tmp.path().join("state/pinakin/audit.jsonl");
         append(&path, &shot_entry(20)).unwrap();
         append(&path, &shot_entry(21)).unwrap();
-        std::fs::write(
-            &path,
-            std::fs::read_to_string(&path).unwrap() + "not json\n",
-        )
-        .unwrap();
+        std::fs::write(&path, std::fs::read_to_string(&path).unwrap() + "not json\n").unwrap();
 
         let entries = read(&path).unwrap();
         assert_eq!(entries, [shot_entry(20), shot_entry(21)]);

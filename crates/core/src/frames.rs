@@ -98,9 +98,7 @@ pub fn extract(path: &Path, timestamps: &[f64], max_edge: u32) -> Result<Vec<Fra
         .build();
 
     let pipeline = gst::Pipeline::with_name("pinakin-frames");
-    pipeline
-        .add_many([&src, &decode, &convert, sink.upcast_ref()])
-        .map_err(media)?;
+    pipeline.add_many([&src, &decode, &convert, sink.upcast_ref()]).map_err(media)?;
     src.link(&decode).map_err(media)?;
     convert.link(&sink).map_err(media)?;
     let convert_sink = convert.static_pad("sink").ok_or_else(|| media("no videoconvert pad"))?;
@@ -115,9 +113,9 @@ pub fn extract(path: &Path, timestamps: &[f64], max_edge: u32) -> Result<Vec<Fra
     });
 
     let result = (|| {
-        pipeline.set_state(gst::State::Paused).map_err(|_| {
-            Error::Media(format!("{} could not be opened as a video", path.display()))
-        })?;
+        pipeline
+            .set_state(gst::State::Paused)
+            .map_err(|_| Error::Media(format!("{} could not be opened as a video", path.display())))?;
         settle(&pipeline)?;
         let duration = pipeline
             .query_duration::<gst::ClockTime>()
@@ -141,9 +139,7 @@ pub fn extract(path: &Path, timestamps: &[f64], max_edge: u32) -> Result<Vec<Fra
                 )
                 .map_err(|e| Error::Media(format!("seeking to {ts} s failed: {e}")))?;
             settle(&pipeline)?;
-            let sample = sink
-                .pull_preroll()
-                .map_err(|_| Error::Media(format!("no frame at {ts} s")))?;
+            let sample = sink.pull_preroll().map_err(|_| Error::Media(format!("no frame at {ts} s")))?;
             let img = fit(sample_to_image(&sample)?, max_edge);
             let (width, height) = img.dimensions();
             let mut png = Vec::new();

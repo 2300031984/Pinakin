@@ -35,14 +35,12 @@ impl Daemon {
     }
 
     fn socket(&self) -> Result<&Path> {
-        self.socket
-            .as_deref()
-            .ok_or_else(|| UiError::new("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))
+        self.socket.as_deref().ok_or_else(|| UiError::new("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))
     }
 
     fn spawn(&self) -> io::Result<()> {
         match &self.exe {
-            Some(exe) => client::spawn_daemon(exe, self.verbose),
+            Some(exe) => client::start_daemon(exe, self.verbose),
             None => Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "the pinakin command is neither next to pinakin-app nor on PATH",

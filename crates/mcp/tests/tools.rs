@@ -295,7 +295,10 @@ async fn record_then_look_at_frames() {
 async fn latest_screenshots_are_newest_first() {
     let h = Harness::start().await;
     let mut ids = Vec::new();
-    for region in [json!({"x": 0, "y": 0, "width": 10, "height": 10}), json!({"x": 0, "y": 0, "width": 20, "height": 10})] {
+    for region in [
+        json!({"x": 0, "y": 0, "width": 10, "height": 10}),
+        json!({"x": 0, "y": 0, "width": 20, "height": 10}),
+    ] {
         let r = h.call("screenshot", json!({"region": region})).await;
         ids.push(texts(&r)[0]["id"].as_str().unwrap().to_owned());
         // Distinct modification times.
@@ -306,10 +309,7 @@ async fn latest_screenshots_are_newest_first() {
     assert!(!is_error(&r), "{r:?}");
     let listed: Vec<_> = texts(&r).iter().map(|t| t["id"].as_str().unwrap().to_owned()).collect();
     assert_eq!(listed, [ids[1].clone(), ids[0].clone()]);
-    assert_eq!(
-        images(&r),
-        [("image/png".to_owned(), 40, 20), ("image/png".to_owned(), 20, 20)]
-    );
+    assert_eq!(images(&r), [("image/png".to_owned(), 40, 20), ("image/png".to_owned(), 20, 20)]);
 
     let one = h.call("latest_screenshots", json!({"n": 1})).await;
     assert_eq!(images(&one).len(), 1);
@@ -334,10 +334,7 @@ async fn list_displays_is_flat() {
 async fn unreachable_daemon_is_a_structured_error() {
     let tmp = tempfile::tempdir().unwrap();
     let client = connect(Pinakin::new(tmp.path().join("missing.sock"), no_launch())).await;
-    let r = client
-        .call_tool(CallToolRequestParams::new("list_displays"))
-        .await
-        .unwrap();
+    let r = client.call_tool(CallToolRequestParams::new("list_displays")).await.unwrap();
     assert_eq!(error_code(&r), "daemon_unavailable");
     let _ = client.cancel().await;
 }

@@ -58,9 +58,7 @@ pub fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
     if parsed.scheme() != "file" {
         return Err(Error::UnsupportedUri(uri.to_owned()));
     }
-    parsed
-        .to_file_path()
-        .map_err(|()| Error::UnsupportedUri(uri.to_owned()))
+    parsed.to_file_path().map_err(|()| Error::UnsupportedUri(uri.to_owned()))
 }
 
 /// Saves the portal's image at `source` into `dir` under a timestamped name,
@@ -71,11 +69,7 @@ pub fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
 /// On error nothing is left in `dir` and `source` is kept.
 pub fn finish(source: &Path, dir: &Path, format: ImageFormat, crop: Option<&Crop>) -> Result<Capture> {
     let passthrough = crop.is_none() && format == ImageFormat::Png && is_png(source)?;
-    let capture = if passthrough {
-        copy_png(source, dir)?
-    } else {
-        reencode(source, dir, format, crop)?
-    };
+    let capture = if passthrough { copy_png(source, dir)? } else { reencode(source, dir, format, crop)? };
     if let Err(e) = fs::remove_file(source) {
         tracing::warn!(path = %source.display(), error = %e, "could not remove portal's copy");
     }
@@ -85,12 +79,9 @@ pub fn finish(source: &Path, dir: &Path, format: ImageFormat, crop: Option<&Crop
 fn copy_png(source: &Path, dir: &Path) -> Result<Capture> {
     let (width, height) = image::image_dimensions(source)
         .map_err(|e| Error::Image(format!("reading {}: {e}", source.display())))?;
-    let mut src = File::open(source)
-        .map_err(|e| Error::io(format!("opening {}", source.display()), e))?;
+    let mut src = File::open(source).map_err(|e| Error::io(format!("opening {}", source.display()), e))?;
     write_new(dir, ImageFormat::Png, |out| {
-        io::copy(&mut src, out)
-            .map(|_| ())
-            .map_err(|e| Error::io("copying screenshot", e))
+        io::copy(&mut src, out).map(|_| ()).map_err(|e| Error::io("copying screenshot", e))
     })?
     .with(width, height, ImageFormat::Png)
 }
@@ -157,8 +148,7 @@ fn write_new(
 }
 
 fn is_png(path: &Path) -> Result<bool> {
-    let mut file =
-        File::open(path).map_err(|e| Error::io(format!("opening {}", path.display()), e))?;
+    let mut file = File::open(path).map_err(|e| Error::io(format!("opening {}", path.display()), e))?;
     let mut header = [0u8; 8];
     match file.read_exact(&mut header) {
         Ok(()) => Ok(&header == PNG_MAGIC),
@@ -265,8 +255,7 @@ mod tests {
     #[test]
     fn missing_source_is_io_error() {
         let tmp = tempfile::tempdir().unwrap();
-        let err = finish(&tmp.path().join("missing.png"), tmp.path(), ImageFormat::Png, None)
-            .unwrap_err();
+        let err = finish(&tmp.path().join("missing.png"), tmp.path(), ImageFormat::Png, None).unwrap_err();
         assert_eq!(err.code(), "io");
     }
 }

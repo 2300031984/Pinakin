@@ -3,8 +3,10 @@
 
 pub mod activity;
 pub mod agents;
+pub mod autostart;
 pub mod error;
 pub mod gallery;
+pub mod hiding;
 pub mod settings;
 pub mod shortcuts;
 pub mod status;
@@ -19,11 +21,7 @@ pub fn contract_home(path: &Path) -> String {
     if let Some(home) = dirs::home_dir()
         && let Ok(rest) = path.strip_prefix(&home)
     {
-        return if rest.as_os_str().is_empty() {
-            "~".to_owned()
-        } else {
-            format!("~/{}", rest.display())
-        };
+        return if rest.as_os_str().is_empty() { "~".to_owned() } else { format!("~/{}", rest.display()) };
     }
     path.display().to_string()
 }

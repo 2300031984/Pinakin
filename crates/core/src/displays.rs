@@ -105,9 +105,8 @@ delegate_noop!(State: ignore zxdg_output_manager_v1::ZxdgOutputManagerV1);
 pub fn query() -> Result<Vec<Display>> {
     let conn = Connection::connect_to_env()
         .map_err(|e| Error::NoDisplay(format!("cannot connect to the Wayland compositor: {e}")))?;
-    let wayland_err = |e: wayland_client::DispatchError| {
-        Error::NoDisplay(format!("Wayland protocol error: {e}"))
-    };
+    let wayland_err =
+        |e: wayland_client::DispatchError| Error::NoDisplay(format!("Wayland protocol error: {e}"));
 
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
@@ -115,9 +114,10 @@ pub fn query() -> Result<Vec<Display>> {
     let mut state = State::default();
     queue.roundtrip(&mut state).map_err(wayland_err)?;
 
-    let manager = state.manager.clone().ok_or_else(|| {
-        Error::NoDisplay("the compositor does not support xdg-output".into())
-    })?;
+    let manager = state
+        .manager
+        .clone()
+        .ok_or_else(|| Error::NoDisplay("the compositor does not support xdg-output".into()))?;
     for (index, out) in state.outputs.iter().enumerate() {
         if let Some(wl) = &out.wl {
             manager.get_xdg_output(wl, &qh, index);
@@ -125,12 +125,7 @@ pub fn query() -> Result<Vec<Display>> {
     }
     queue.roundtrip(&mut state).map_err(wayland_err)?;
 
-    let displays = state
-        .outputs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, out)| to_display(i, out))
-        .collect();
+    let displays = state.outputs.iter().enumerate().filter_map(|(i, out)| to_display(i, out)).collect();
     Ok(displays)
 }
 

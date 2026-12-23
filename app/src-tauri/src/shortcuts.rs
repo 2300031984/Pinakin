@@ -60,10 +60,18 @@ pub fn action(id: &str) -> Option<&'static Action> {
 #[serde(rename_all = "lowercase")]
 pub enum Compositor {
     Niri,
+    /// Hyprland 0.57 and newer, which read only Lua (`hyprland.lua`).
     Hyprland,
+    /// Hyprland 0.56 and older, which read `hyprland.conf`.
+    #[serde(rename = "hyprland_conf")]
+    HyprlandConf,
     Cosmic,
     Gnome,
 }
+
+/// Every compositor a snippet is made for, in the order Settings lists them.
+pub const SNIPPETS: [Compositor; 5] =
+    [Compositor::Niri, Compositor::Hyprland, Compositor::HyprlandConf, Compositor::Cosmic, Compositor::Gnome];
 
 /// One bind, ready to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -245,7 +253,9 @@ fn our_action(body: &str) -> Option<&'static Action> {
     };
     let (program, args) = words.split_first()?;
     let program = Path::new(program).file_name()?.to_str()?;
-    ACTIONS.iter().find(|a| a.program == program && a.args.iter().copied().eq(args.iter().map(String::as_str)))
+    ACTIONS
+        .iter()
+        .find(|a| a.program == program && a.args.iter().copied().eq(args.iter().map(String::as_str)))
 }
 
 /// Adds one file's binds to `found`, and returns the files it includes.
@@ -343,7 +353,11 @@ pub fn check_keys(keys: &str) -> Result<(), String> {
 }
 
 /// The compositor this session runs, from the environment.
-pub fn detect(current_desktop: Option<&str>, niri_socket: bool, hyprland_signature: bool) -> Option<Compositor> {
+pub fn detect(
+    current_desktop: Option<&str>,
+    niri_socket: bool,
+    hyprland_signature: bool,
+) -> Option<Compositor> {
     for name in current_desktop.unwrap_or("").split(':') {
         match name.to_ascii_lowercase().as_str() {
             "niri" => return Some(Compositor::Niri),
@@ -366,16 +380,38 @@ pub fn detect(current_desktop: Option<&str>, niri_socket: bool, hyprland_signatu
 /// The file Pinakin's niri binds go in, beside `config.kdl`.
 pub const NIRI_FILE: &str = "pinakin.kdl";
 /// The first line of that file, so Pinakin only ever replaces its own.
-pub const NIRI_HEADER: &str = "// Pinakin's keybinds. Pinakin rewrites this file; change keys in Pinakin's Settings.";
+pub const NIRI_HEADER: &str =
+    "// Pinakin's keybinds. Pinakin rewrites this file; change keys in Pinakin's Settings.";
 
 /// Where the snippet goes, in words.
 pub fn target(c: Compositor) -> &'static str {
     match c {
         Compositor::Niri => "~/.config/niri/pinakin.kdl",
-        Compositor::Hyprland => "~/.config/hypr/hyprland.conf",
+        Compositor::Hyprland => "~/.config/hypr/pinakin.lua",
+        Compositor::HyprlandConf => "~/.config/hypr/hyprland.conf",
         Compositor::Cosmic => "COSMIC Settings",
         Compositor::Gnome => "GNOME Settings",
     }
+}
+
+/// The first line of the Lua snippet.
+pub const HYPRLAND_HEADER: &str =
+    "-- Pinakin's keybinds for Hyprland 0.57 and newer. Load them with require(\"pinakin\") in hyprland.lua.";
+
+fn lua_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Hyprland's names for the modifiers.
+fn hyprland_mods(mods: &[Modifier]) -> Vec<&'static str> {
+    mods.iter()
+        .map(|m| match m {
+            Modifier::Super => "SUPER",
+            Modifier::Shift => "SHIFT",
+            Modifier::Ctrl => "CTRL",
+            Modifier::Alt => "ALT",
+        })
+        .collect()
 }
 
 fn kdl_string(s: &str) -> String {
@@ -406,19 +442,24 @@ pub fn snippet(c: Compositor, binds: &[Bind]) -> String {
             }
             out + "}"
         }
-        Compositor::Hyprland => actions
+        Compositor::Hyprland => {
+            let mut out = format!("{HYPRLAND_HEADER}\n");
+            for (bind, _) in actions {
+                let (mods, key) = split(&bind.keys).unwrap_or_default();
+                let mut combo = hyprland_mods(&mods);
+                combo.push(key);
+                out += &format!(
+                    "hl.bind({}, hl.dsp.exec_cmd({}))\n",
+                    lua_string(&combo.join(" + ")),
+                    lua_string(&bind.command)
+                );
+            }
+            out.trim_end().to_owned()
+        }
+        Compositor::HyprlandConf => actions
             .map(|(bind, _)| {
                 let (mods, key) = split(&bind.keys).unwrap_or_default();
-                let mods: Vec<&str> = mods
-                    .iter()
-                    .map(|m| match m {
-                        Modifier::Super => "SUPER",
-                        Modifier::Shift => "SHIFT",
-                        Modifier::Ctrl => "CTRL",
-                        Modifier::Alt => "ALT",
-                    })
-                    .collect();
-                format!("bind = {}, {key}, exec, {}", mods.join(" "), bind.command)
+                format!("bind = {}, {key}, exec, {}", hyprland_mods(&mods).join(" "), bind.command)
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -447,10 +488,28 @@ mod tests {
     }
 
     #[test]
+    fn config_examples_match_the_default_binds() {
+        let niri = include_str!("../../../config/niri.kdl");
+        let hyprland = include_str!("../../../config/hyprland.lua");
+        let hyprland_conf = include_str!("../../../config/hyprland.conf");
+        for (compositor, example) in [
+            (Compositor::Niri, niri),
+            (Compositor::Hyprland, hyprland),
+            (Compositor::HyprlandConf, hyprland_conf),
+        ] {
+            let text = snippet(compositor, &defaults());
+            for line in text.lines().filter(|l| l.contains("pinakin")) {
+                assert!(example.lines().any(|l| l == line), "config example lacks {line:?}");
+            }
+        }
+    }
+
+    #[test]
     fn niri_binds_spawn_each_command() {
         assert_eq!(
             snippet(Compositor::Niri, &defaults()),
-            format!("{NIRI_HEADER}\n") + "binds {\n    Super+Shift+S { spawn \"pinakin\" \"shot\"; }\n    \
+            format!("{NIRI_HEADER}\n")
+                + "binds {\n    Super+Shift+S { spawn \"pinakin\" \"shot\"; }\n    \
              Super+Alt+V { spawn \"pinakin\" \"toggle\"; }\n    \
              Super+Shift+X { spawn \"pinakin\" \"private\"; }\n    \
              Super+Shift+O { spawn \"pinakin-app\" \"--toggle\"; }\n}"
@@ -458,10 +517,25 @@ mod tests {
     }
 
     #[test]
-    fn hyprland_binds_use_its_modifier_names() {
+    fn hyprland_gets_lua() {
         let mut keys = BTreeMap::new();
         keys.insert("screenshot".to_owned(), "ctrl+alt+Print".to_owned());
         let text = snippet(Compositor::Hyprland, &binds(&keys));
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some(HYPRLAND_HEADER));
+        assert_eq!(lines.next(), Some(r#"hl.bind("CTRL + ALT + Print", hl.dsp.exec_cmd("pinakin shot"))"#));
+        assert!(
+            text.ends_with(r#"hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("pinakin-app --toggle"))"#),
+            "{text}"
+        );
+        assert_eq!(lua_string(r#"a "b" \c"#), r#""a \"b\" \\c""#);
+    }
+
+    #[test]
+    fn older_hyprland_binds_use_its_modifier_names() {
+        let mut keys = BTreeMap::new();
+        keys.insert("screenshot".to_owned(), "ctrl+alt+Print".to_owned());
+        let text = snippet(Compositor::HyprlandConf, &binds(&keys));
         assert!(text.starts_with("bind = CTRL ALT, Print, exec, pinakin shot\n"), "{text}");
         assert!(text.ends_with("bind = SUPER SHIFT, O, exec, pinakin-app --toggle"), "{text}");
     }
@@ -469,7 +543,10 @@ mod tests {
     #[test]
     fn cosmic_gets_steps() {
         let text = snippet(Compositor::Cosmic, &defaults());
-        assert!(text.contains("Switch private mode: command \"pinakin private\", keys Super+Shift+X"), "{text}");
+        assert!(
+            text.contains("Switch private mode: command \"pinakin private\", keys Super+Shift+X"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -535,7 +612,10 @@ include "pinakin.kdl"
         assert_eq!(found.ours.get("screenshot").map(String::as_str), Some("Mod+Shift+S"));
         assert_eq!(found.ours.get("window").map(String::as_str), Some("Mod+Shift+O"));
         assert!(!found.ours.contains_key("private"), "commented out with /-");
-        assert_eq!(found.taken.get("shift+super+r").map(String::as_str), Some("switch-preset-column-width-back"));
+        assert_eq!(
+            found.taken.get("shift+super+r").map(String::as_str),
+            Some("switch-preset-column-width-back")
+        );
         assert_eq!(found.taken.get("alt+super+l").map(String::as_str), Some("spawn \"swaylock\" \"-f\""));
         assert!(!found.taken.contains_key("shift+super+x"));
     }
@@ -566,7 +646,11 @@ include "pinakin.kdl"
     fn included_files_are_read_too() {
         let dir = std::env::temp_dir().join(format!("pinakin-niri-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("config.kdl"), "include \"pinakin.kdl\"\nbinds {\n    Mod+Q { close-window; }\n}\n").unwrap();
+        std::fs::write(
+            dir.join("config.kdl"),
+            "include \"pinakin.kdl\"\nbinds {\n    Mod+Q { close-window; }\n}\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("pinakin.kdl"), snippet(Compositor::Niri, &defaults())).unwrap();
         let found = scan_niri(&dir.join("config.kdl"));
         std::fs::remove_dir_all(&dir).unwrap();

@@ -100,6 +100,7 @@ export function mount(root, params) {
     const formatHost = h('span', { style: 'display: contents' });
     const fpsHost = h('span', { style: 'display: contents' });
     const configPath = h('span');
+    const autostartHost = h('span', { style: 'display: contents' });
 
     host.append(
       sectionHead('Output', 'Used by keybinds, the CLI, this window and agents.'),
@@ -112,6 +113,11 @@ export function mount(root, params) {
       sectionHead('Recording'),
       h('div', { class: 'card' },
         setting('Frame rate', 'Frames per second for new recordings.', fpsHost)),
+      sectionHead('Startup'),
+      h('div', { class: 'card' },
+        setting('Start in the tray when you log in',
+          'Adds Pinakin to your desktop\'s autostart (~/.config/autostart), which niri runs. On Hyprland, add exec-once = pinakin-app --hidden to hyprland.conf instead.',
+          autostartHost)),
       h('p', { class: 'foot' }, icon('check'),
         h('span', {}, 'Changes are saved to ', configPath, ' at once. The daemon reads it on every request. '),
         h('button', { class: 'link', type: 'button', text: 'Open file', onClick: () => openPlace('config') })));
@@ -137,6 +143,22 @@ export function mount(root, params) {
     }
     stops.push(subscribe('settings', render));
     render();
+
+    // Autostart is a file of the desktop's, not a config.toml setting (D92).
+    function renderAutostart(on) {
+      fill(autostartHost, switchEl({
+        checked: on, label: 'Start in the tray when you log in',
+        onChange: async (next) => {
+          try {
+            await call('set_autostart', { on: next });
+          } catch (e) {
+            showError(e, 'Not saved');
+            throw e; // the switch flips back
+          }
+        },
+      }));
+    }
+    call('autostart').then(renderAutostart, (e) => showError(e, 'Couldn\'t read the autostart setting'));
   }
 
   // ---------- Privacy ----------

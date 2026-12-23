@@ -30,7 +30,24 @@ cargo run -p pinakin-cli -- daemon --verbose
 cargo run -p pinakin-app        # the desktop app (needs WebKitGTK)
 cargo test --workspace          # everything, including the app
 cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all                 # format; settings in rustfmt.toml
 ```
+
+CI runs `cargo fmt --all --check`, the clippy line above and `cargo test --workspace` on every pull request, on Ubuntu 24.04.
+
+### Packages
+
+CI also builds the Fedora/openSUSE rpm, the Arch package and the .deb, and installs each one in clean containers. You can run the same scripts with podman (or docker):
+
+```sh
+mkdir -p dist
+podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src fedora:44 packaging/build-package.sh rpm /out
+podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src archlinux:latest packaging/build-package.sh arch /out
+podman run --rm -v "$PWD":/src:ro,z -v "$PWD/dist":/out:z -w /src ubuntu:24.04 packaging/build-package.sh deb /out
+podman run --rm -v "$PWD":/src:ro,z -w /src debian:trixie packaging/test-install.sh dist/pinakin_0.1.0-1_amd64.deb
+```
+
+The install test can't check screen capture: a container has no compositor. Capture is checked by hand, with [release-checklist.md](release-checklist.md).
 
 The app isn't in the default build, so `cargo build` works without WebKitGTK. It needs Rust 1.92 or later; the other crates need 1.89.
 
@@ -59,7 +76,7 @@ Everything goes through the daemon, which owns the portal sessions and recording
 2. **Write tests with the code.** Unit tests go next to the code. Integration tests go in `crates/daemon/tests/` and `crates/mcp/tests/`. Use the mocked portal, so tests don't need a real session.
 3. **Record choices.** If the plan is unclear and you have to pick, use the simplest option that works, and add an entry to `docs/decisions.md`.
 4. **Check on a real session** when you change capture, recording, portals, the tray or keybinds. Say in the pull request which distro and compositor you used.
-5. **Run the checks.** Run `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` before you push.
+5. **Run the checks.** Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` before you push. CI runs them too.
 
 ### Rules that keep Pinakin trustworthy
 
@@ -100,4 +117,4 @@ If you find a way for an agent or another program to capture the screen without 
 
 ## License
 
-By contributing, you agree that your contribution is licensed under the project's license (proposed: `MIT OR Apache-2.0`).
+By contributing, you agree that your contribution is licensed under the project's licence, `MIT OR Apache-2.0`, as described in [LICENSE-MIT](../LICENSE-MIT) and [LICENSE-APACHE](../LICENSE-APACHE).

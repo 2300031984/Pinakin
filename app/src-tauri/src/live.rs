@@ -49,11 +49,8 @@ type FileSig = (Option<u64>, Option<(u64, Option<SystemTime>)>);
 fn file_signatures(state: &AppState) -> FileSig {
     let recording = crate::commands::recording_paths(state);
     let captures = Config::load(&state.config_path).ok().map(|c| gallery::fingerprint(&c, &recording));
-    let audit = state
-        .audit_path
-        .as_deref()
-        .and_then(|p| fs::metadata(p).ok())
-        .map(|m| (m.len(), m.modified().ok()));
+    let audit =
+        state.audit_path.as_deref().and_then(|p| fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok()));
     (captures, audit)
 }
 

@@ -5,8 +5,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use pinakin_core::{ImageFormat, Rect};
 use pinakin_daemon::client::{self, ClientError, START_TIMEOUT};
 use pinakin_daemon::protocol::{
-    ActivityKind, Client, ClientKind, PrivateArgs, RecordArgs, Reply, Request, Response,
-    ScreenshotArgs, StopArgs,
+    ActivityKind, Client, ClientKind, PrivateArgs, RecordArgs, Reply, Request, Response, ScreenshotArgs,
+    StopArgs,
 };
 use pinakin_daemon::server::{self, Options, Started};
 
@@ -97,13 +97,22 @@ fn parse_region(s: &str) -> Result<Rect, String> {
 }
 
 fn init_logging(verbose: bool) {
-    let default = if verbose { "debug" } else { "warn" };
+    // Under systemd, stderr goes to the journal (D90): log at info there,
+    // without colours, and without a time, which the journal adds.
+    let journal = std::env::var_os("JOURNAL_STREAM").is_some();
+    let default = match (verbose, journal) {
+        (true, _) => "debug",
+        (false, true) => "info",
+        (false, false) => "warn",
+    };
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
+    let builder = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr);
+    if journal {
+        builder.with_ansi(false).without_time().init();
+    } else {
+        builder.init();
+    }
 }
 
 fn fail(code: &str, message: impl std::fmt::Display) -> ExitCode {
@@ -137,9 +146,10 @@ fn socket() -> Result<PathBuf, ExitCode> {
         .ok_or_else(|| fail("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))
 }
 
-/// Starts `pinakin daemon` detached from this process and its terminal.
+/// Starts `pinakin daemon`: with systemd when its unit is installed,
+/// otherwise detached from this process and its terminal (D90).
 fn spawn_daemon(verbose: bool) -> std::io::Result<()> {
-    client::spawn_daemon(&std::env::current_exe()?, verbose)
+    client::start_daemon(&std::env::current_exe()?, verbose)
 }
 
 async fn shot(args: ShotArgs, verbose: bool) -> ExitCode {
@@ -159,8 +169,7 @@ async fn shot(args: ShotArgs, verbose: bool) -> ExitCode {
     });
 
     let request = request.by(me());
-    let response =
-        client::call_or_start(&socket, &request, || spawn_daemon(verbose), START_TIMEOUT).await;
+    let response = client::call_or_start(&socket, &request, || spawn_daemon(verbose), START_TIMEOUT).await;
     match response {
         Ok(Response::Ok(Reply::Screenshot(capture))) => {
             println!("{}", capture.path.display());
@@ -181,16 +190,11 @@ async fn toggle(args: ToggleArgs, verbose: bool) -> ExitCode {
         Ok(dir) => dir,
         Err(e) => return fail("io", format!("resolving --dir: {e}")),
     };
-    let start = Request::RecordStart(RecordArgs {
-        display: args.display,
-        region: args.region,
-        fps: args.fps,
-        dir,
-    });
+    let start =
+        Request::RecordStart(RecordArgs { display: args.display, region: args.region, fps: args.fps, dir });
 
     let start = start.by(me());
-    let response =
-        client::call_or_start(&socket, &start, || spawn_daemon(verbose), START_TIMEOUT).await;
+    let response = client::call_or_start(&socket, &start, || spawn_daemon(verbose), START_TIMEOUT).await;
     let response = match response {
         Ok(Response::Error(e)) if e.code == "already_recording" => {
             client::call(&socket, &Request::RecordStop(StopArgs::default()).by(me())).await
@@ -224,8 +228,7 @@ async fn private(state: Option<OnOff>, verbose: bool) -> ExitCode {
     };
     let on = state.map(|s| matches!(s, OnOff::On));
     let request = Request::SetPrivateMode(PrivateArgs { on }).by(me());
-    let response =
-        client::call_or_start(&socket, &request, || spawn_daemon(verbose), START_TIMEOUT).await;
+    let response = client::call_or_start(&socket, &request, || spawn_daemon(verbose), START_TIMEOUT).await;
     match response {
         Ok(Response::Ok(Reply::PrivateMode(p))) => {
             println!("private mode: {}", if p.on { "on" } else { "off" });
@@ -283,12 +286,7 @@ async fn status() -> ExitCode {
                 [] => println!("recording: none"),
                 recordings => {
                     for r in recordings {
-                        println!(
-                            "recording: {} ({:.0} s, {} fps)",
-                            r.path.display(),
-                            r.elapsed_secs,
-                            r.fps
-                        );
+                        println!("recording: {} ({:.0} s, {} fps)", r.path.display(), r.elapsed_secs, r.fps);
                     }
                 }
             }
