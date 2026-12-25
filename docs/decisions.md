@@ -645,6 +645,19 @@ The install commands name the version. So `packaging/check-version.sh` now also 
 
 CONTRIBUTING's code map no longer says distro packages come later. It also no longer links `review.md`, which isn't in the repository.
 
+## Social Winter of Code (asked for on 2026-12-25)
+
+### D112. SWoC27 labels and how issues are claimed
+Pinakin is listed in Social Winter of Code, Season 7, whose coding period runs from 1 January to 30 March 2027. swoc.in grades each merged pull request as Easy (+20), Medium (+30) or Hard (+40), and calls the season `#SWoC27`. It doesn't publish label names (checked 2026-12-25). The programme's creator labels issues in their own repository (`praveenscience/One-File-Tools`) `SWoC27` plus one of `Easy`, `Medium` and `Hard`, so Pinakin uses those names and colours, in `.github/labels.yml`. It also adds `area: ci`, for the workflows and repository checks.
+
+How SWoC issues are claimed is in CONTRIBUTING:
+- Contributors comment on an issue and wait to be assigned.
+- They work on one issue at a time.
+- An assigned issue with no activity for 7 days may be reassigned.
+- A maintainer adds the issue's labels to the pull request when merging it.
+
+The `out of scope` label's description, CONTRIBUTING and the feature request template pointed to the build plan or to the README's old "Out of scope (v1)" heading. They now point to "Not planned for v1" under the README's Known limits.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
