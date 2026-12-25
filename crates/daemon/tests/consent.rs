@@ -2,6 +2,9 @@
 //! audit log, against a daemon with a mock portal and a mock notification
 //! server on a private bus.
 
+// The mock portal runs on a private D-Bus: Linux only (D113).
+#![cfg(target_os = "linux")]
+
 mod support;
 
 use std::path::{Path, PathBuf};

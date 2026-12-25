@@ -32,6 +32,18 @@ pub fn default_video_dir() -> Result<PathBuf> {
     dirs::home_dir().map(|home| home.join("Videos").join(APP_DIR)).ok_or(Error::NoOutputDir)
 }
 
+/// Pinakin's state folder, for the audit log, approvals and restore tokens:
+/// `$XDG_STATE_HOME/pinakin` on Linux; on Windows and macOS, `pinakin` in
+/// the local data folder (`%LOCALAPPDATA%`, `~/Library/Application Support`),
+/// as they have no state folder of their own (D113).
+pub fn state_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    let base = dirs::state_dir();
+    #[cfg(not(target_os = "linux"))]
+    let base = dirs::data_local_dir();
+    base.map(|d| d.join("pinakin"))
+}
+
 /// Expands a leading `~` or `~/` to the home directory.
 pub fn expand_tilde(raw: &str) -> Result<PathBuf> {
     let rest = match raw.strip_prefix('~') {

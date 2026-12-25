@@ -1,6 +1,9 @@
 //! MCP tool calls end to end (section 8): an MCP client, the Pinakin MCP
 //! server, and a daemon in this process with a mock portal on a private bus.
 
+// The mock portal runs on a private D-Bus: Linux only (D113).
+#![cfg(target_os = "linux")]
+
 #[path = "../../daemon/tests/support/mod.rs"]
 mod support;
 

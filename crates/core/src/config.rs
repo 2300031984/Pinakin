@@ -214,11 +214,13 @@ audit_log_days = 30
 
     #[test]
     fn all_fields_are_read() {
-        let c = parse(
+        // An absolute folder on this system; Windows needs a drive.
+        let shots = if cfg!(windows) { r"C:\srv\shots" } else { "/srv/shots" };
+        let c = parse(&format!(
             r#"
-hotkeys = { select = "Super+Shift+S", record = "Super+Shift+R" }
+hotkeys = {{ select = "Super+Shift+S", record = "Super+Shift+R" }}
 [output]
-screenshot_dir = "/srv/shots"
+screenshot_dir = '{shots}'
 screenshot_format = "jpg"
 [recording]
 fps = 60
@@ -228,9 +230,9 @@ agent_approval = "always"
 agent_full_display = true
 audit_log_days = 7
 "#,
-        )
+        ))
         .unwrap();
-        assert_eq!(c.output.screenshot_dir, PathBuf::from("/srv/shots"));
+        assert_eq!(c.output.screenshot_dir, PathBuf::from(shots));
         assert_eq!(c.output.screenshot_format, ImageFormat::Jpeg);
         assert_eq!(c.recording.fps, 60);
         assert!(c.privacy.private_mode);

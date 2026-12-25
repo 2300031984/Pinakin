@@ -1,9 +1,9 @@
-//! The daemon: a Unix socket server that owns all portal access.
+//! The daemon: a Unix socket server (a named pipe on Windows) that owns all
+//! portal access.
 
-use std::fs::{self, DirBuilder, File, Permissions};
+use std::fs::{self, File};
 use std::future::Future;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -11,9 +11,8 @@ use std::time::{Duration, Instant};
 
 use pinakin_core::geometry::resolve_target;
 use pinakin_core::screenshot::PORTAL_TIMEOUT;
-use pinakin_core::{Config, Display, ShotOptions, Target, take_screenshot};
+use pinakin_core::{Config, Desktop, Display, ShotOptions, Target, take_screenshot};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 
 use crate::approval::Approvals;
@@ -23,6 +22,7 @@ use crate::protocol::{
     Reply, Request, Response, ScreenshotArgs, Status, StopArgs, describe_target,
 };
 use crate::recording::{Recordings, VideoSource};
+use crate::transport::{self, Listener, ServerStream};
 use crate::{consent, library, select};
 
 /// Source of the monitor layout. Real daemons ask Wayland; tests use a fixed list.
@@ -50,7 +50,7 @@ pub struct Options {
     /// Directory for the socket and lock file, e.g. `$XDG_RUNTIME_DIR/pinakin`.
     pub runtime_dir: PathBuf,
     pub config_path: PathBuf,
-    /// D-Bus address for portal calls; `None` means the session bus.
+    /// D-Bus address for portal calls on Linux; `None` means the session bus.
     pub bus_address: Option<String>,
     pub portal_timeout: Duration,
     /// Timeout for the ScreenCast picker step (O6).
@@ -72,7 +72,7 @@ pub struct Options {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    #[error("XDG_RUNTIME_DIR is not set")]
+    #[error("{}", crate::NO_RUNTIME_DIR)]
     NoRuntimeDir,
     #[error("no config directory (HOME and XDG_CONFIG_HOME are unset)")]
     NoConfigDir,
@@ -97,10 +97,17 @@ impl Options {
             config_path: Config::default_path().ok_or(StartError::NoConfigDir)?,
             bus_address: None,
             portal_timeout: PORTAL_TIMEOUT,
+            #[cfg(target_os = "linux")]
             picker_timeout: pinakin_core::screencast::PICKER_TIMEOUT,
+            // Recording is Linux-only for now (D113), so nothing opens a picker.
+            #[cfg(not(target_os = "linux"))]
+            picker_timeout: PORTAL_TIMEOUT,
             displays: Arc::new(WaylandDisplays),
             video_source: VideoSource::PipeWire,
+            #[cfg(target_os = "linux")]
             restore_tokens: pinakin_core::screencast::TokenStore::default_path(),
+            #[cfg(not(target_os = "linux"))]
+            restore_tokens: None,
             audit_log: AuditLog::default_path(),
             approvals: Approvals::default_path(),
             approval_timeout: crate::approval::APPROVAL_TIMEOUT,
@@ -116,7 +123,7 @@ pub enum Started {
 }
 
 pub struct Daemon {
-    listener: UnixListener,
+    listener: Listener,
     socket_path: PathBuf,
     state: Arc<State>,
     _lock: File,
@@ -150,13 +157,7 @@ impl State {
 /// a Tokio runtime.
 pub fn bind(opts: Options) -> Result<Started, StartError> {
     let dir = &opts.runtime_dir;
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(io_err(format!("creating {}", dir.display())))?;
-    fs::set_permissions(dir, Permissions::from_mode(0o700))
-        .map_err(io_err(format!("securing {}", dir.display())))?;
+    pinakin_core::private::create_dir_secured(dir).map_err(io_err(format!("creating {}", dir.display())))?;
 
     let lock_path = dir.join("daemon.lock");
     let mut lock = File::options()
@@ -178,15 +179,8 @@ pub fn bind(opts: Options) -> Result<Started, StartError> {
 
     // Holding the lock means any socket file left here is stale.
     let socket_path = crate::socket_path(dir);
-    match fs::remove_file(&socket_path) {
-        Ok(()) => tracing::info!("removed stale socket"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(io_err(format!("removing {}", socket_path.display()))(e)),
-    }
-    let listener =
-        UnixListener::bind(&socket_path).map_err(io_err(format!("binding {}", socket_path.display())))?;
-    fs::set_permissions(&socket_path, Permissions::from_mode(0o600))
-        .map_err(io_err(format!("securing {}", socket_path.display())))?;
+    let listener = transport::bind(&socket_path)
+        .map_err(|(doing, e)| io_err(format!("{doing} {}", socket_path.display()))(e))?;
 
     // Frames for selections don't outlive the daemon that took them.
     select::sweep(dir);
@@ -228,13 +222,13 @@ impl Daemon {
 
     /// Serves clients until `shutdown` completes, then finishes any
     /// recording and removes the socket.
-    pub async fn run(self, shutdown: impl Future<Output = ()>) {
+    pub async fn run(mut self, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
                 accepted = self.listener.accept() => match accepted {
-                    Ok((stream, _)) => {
+                    Ok(stream) => {
                         let state = self.state.clone();
                         tokio::spawn(async move { serve(stream, &state).await });
                     }
@@ -244,13 +238,13 @@ impl Daemon {
         }
         self.state.recordings.shutdown().await;
         select::drop_frame(&self.state.frozen);
-        let _ = fs::remove_file(&self.socket_path);
+        self.listener.close();
         tracing::info!("daemon stopped");
     }
 }
 
-async fn serve(stream: UnixStream, state: &State) {
-    let (read, mut write) = stream.into_split();
+async fn serve(stream: ServerStream, state: &State) {
+    let (read, mut write) = tokio::io::split(stream);
     let mut line = String::new();
     let mut reader = BufReader::new(read.take(MAX_REQUEST_BYTES));
     let response = match reader.read_line(&mut line).await {
@@ -444,8 +438,8 @@ async fn screenshot(
         return Err(consent::private_mode_error());
     }
     let _shooting = Shooting::new(state, activity);
-    let conn = connect_bus(opts.bus_address.as_deref()).await?;
-    let capture = take_screenshot(&conn, &shot).await?;
+    let desktop = connect_desktop(opts.bus_address.as_deref()).await?;
+    let capture = take_screenshot(&desktop, &shot).await?;
     if state.private_mode() {
         let _ = fs::remove_file(&capture.path);
         return Err(consent::private_mode_error());
@@ -454,13 +448,7 @@ async fn screenshot(
     Ok(capture)
 }
 
-pub(crate) async fn connect_bus(address: Option<&str>) -> Result<zbus::Connection, ErrorReply> {
-    let conn = match address {
-        None => zbus::Connection::session().await,
-        Some(addr) => match zbus::connection::Builder::address(addr) {
-            Ok(builder) => builder.build().await,
-            Err(e) => Err(e),
-        },
-    };
-    conn.map_err(|e| pinakin_core::Error::NoSessionBus(e.to_string()).into())
+/// Connects to the desktop session, or on Linux to the bus at `address`.
+pub(crate) async fn connect_desktop(address: Option<&str>) -> Result<Desktop, ErrorReply> {
+    Ok(Desktop::connect(address).await?)
 }

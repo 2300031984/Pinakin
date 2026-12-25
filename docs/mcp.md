@@ -67,6 +67,7 @@ client's own documentation.
 | `portal_denied` / `portal_cancelled` | The share dialog was refused or closed | Try again and pick a screen |
 | `encoder_unavailable` | No H.264 encoder works | Install the package the message names |
 | `daemon_unavailable` | The daemon didn't start within 5 s | Run `pinakin daemon --verbose` to see why |
+| `unsupported_platform` | Capture isn't available on this system yet: only Linux with Wayland | See [#15](https://github.com/youngoat911/pinakin/issues/15) |
 
 ## Checking it end to end
 

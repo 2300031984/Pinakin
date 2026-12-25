@@ -658,6 +658,50 @@ How SWoC issues are claimed is in CONTRIBUTING:
 
 The `out of scope` label's description, CONTRIBUTING and the feature request template pointed to the build plan or to the README's old "Out of scope (v1)" heading. They now point to "Not planned for v1" under the README's Known limits.
 
+## Windows and macOS (asked for on 2026-12-25)
+
+### D113. Windows and macOS: the groundwork now, capture later
+The user wants Pinakin on Windows and macOS too, Windows first. Nobody here has a Windows PC or a Mac to test on. So the shared groundwork is done here, and the parts that need a real machine become SWoC27 issues.
+
+**Linux is unchanged.** The portal, Wayland, PipeWire and GStreamer code is the same, and Linux-only. Its crates (`zbus`, `wayland-client`, `wayland-protocols`, `futures-util`, the `gstreamer` crates, and core's `serde_json`) moved to `[target.'cfg(target_os = "linux")'.dependencies]` sections. So Windows and macOS build without D-Bus, Wayland or GStreamer. Other Unix systems, such as FreeBSD, count as "elsewhere" too.
+
+**Capture elsewhere fails cleanly.** Screenshots, selections, recordings, listing displays and extracting frames fail with the new error code `unsupported_platform` ("taking screenshots is not supported on windows yet…"). Everything else works there: the config, the capture list, private mode, status, the audit log, the MCP server and the CLI.
+
+**The seam.** `pinakin_core::Desktop` is the session a capture goes through: on Linux, the session bus. `take_screenshot`, `freeze` and the approval prompt take a `Desktop` instead of a `zbus::Connection`. Elsewhere `Desktop::connect` fails with `unsupported_platform`. A Windows backend makes it succeed and fills in the capture. Modules that exist only on Linux (`portal`, `screencast`, `recorder`) are left out elsewhere, and `displays` has a stub in `crates/core/src/unsupported/`. There is no backend trait yet: with only one real backend, it would be drawn from Linux alone. The first Windows backend should shape it.
+
+**The daemon's channel** is in `crates/daemon/src/transport.rs`:
+- Linux and macOS: the Unix socket, as before.
+- Windows: a named pipe, `\\.\pipe\pinakin-` followed by a 64-bit FNV-1a hash of the runtime folder. The hash is fixed, unlike std's hasher, so the CLI and the app compute the same name even when built apart. The folder is in the user's profile, so each user and each test gets its own pipe.
+- The pipe takes local clients only: tokio's `reject_remote_clients` is on by default (checked in tokio 1.54.2).
+- The first instance fails if any other process already holds the name.
+- Windows' default pipe permissions give full control to the creator, administrators and SYSTEM, and only read access to everyone else ("Named Pipe Security and Access Rights", Microsoft Learn, checked 2026-12-25). So other users can open the pipe but can't send a request.
+- The daemon opens a new pipe instance as each client connects. A client that finds every instance busy retries for up to 2 s.
+
+**Folders.**
+- Runtime folder (lock file, socket, frozen frames): `$XDG_RUNTIME_DIR/pinakin` on Linux, as before. Elsewhere it is `pinakin/run` in the cache folder (`%LOCALAPPDATA%`, `~/Library/Caches`), because `dirs::runtime_dir()` is `None` there.
+- State folder (audit log, approvals, restore tokens): `$XDG_STATE_HOME/pinakin` on Linux, through the new `pinakin_core::paths::state_dir`. Elsewhere it is `pinakin` in the local data folder. `dirs::state_dir()` is Linux-only too. Without this, Windows and macOS would silently keep no audit log.
+- `dirs` 6.0.0 was checked for each of these.
+- `pinakin_core::private` creates these folders with mode 0700 and files with 0600 on Unix. Windows gets no extra permissions: these folders are in the user's profile, which other users can't open.
+
+**Approval fails closed.** The prompt is a Linux notification. Elsewhere asking fails with `approval_unavailable`, so an agent never gets in unasked.
+
+**Starting and stopping the daemon.** systemd is tried only on Linux. On Windows the detached daemon gets its own process group (`CREATE_NEW_PROCESS_GROUP`), so Ctrl+C in the caller's console doesn't reach it, and no console window (`CREATE_NO_WINDOW`). The values come from windows-sys 0.61.2. It stops on Ctrl+C, Ctrl+Break, the console closing or Windows shutting down.
+
+**Tests and CI.**
+- The integration tests with the mock portal need `dbus-daemon`, so they are Linux-only (`#![cfg(target_os = "linux")]`).
+- A new test, `crates/daemon/tests/ipc.rs`, runs the daemon over its real socket or pipe on every system:
+  - status, eight clients at once, displays and the capture list;
+  - a second daemon refused, private mode, shutdown and a restart;
+  - elsewhere, `unsupported_platform` for screenshots, recordings and selections.
+- CI gains a job that runs clippy and the tests on `windows-2025` and `macos-26`. These labels come from GitHub's runner list, checked 2026-12-25. The release workflow calls CI, so releases wait for this job too.
+- These jobs prove the build and the portable tests. They don't prove that anything works on a real Windows or Mac desktop.
+
+**Not done here:**
+- Capture, recording and the approval prompt on Windows and macOS.
+- Packaging for Windows and macOS.
+- The desktop app, which stays Linux-only while its UI is reworked.
+- O25: checking who serves the pipe.
+
 ## Open issues
 
 - **O1. Hyprland is unchecked (R11).** `pinakin shot` has been checked on niri only. The user will check Hyprland after setting up dual boot, around 2026-12-18 to 2026-12-19. Each milestone also needs COSMIC.
@@ -684,6 +728,8 @@ The `out of scope` label's description, CONTRIBUTING and the feature request tem
 - **O14. The Figma mock has one stale screen.** In "Home · light", the capture tiles still use dark colors. The app is right; only the mock needs fixing once the Figma plan allows edits.
 - **O23.** *Closed by D107.*
 - **O24. The release workflow hasn't run on a tag.** Dry runs cover everything up to the release files (D100), but the `attest` and `release` jobs run only on a tag, so they first run on the first real one. Check the draft before publishing it (`docs/releasing.md`).
+- **O25. A Windows client trusts whoever serves the pipe name.** Another user could create `\\.\pipe\pinakin-…` before the daemon starts. The daemon then fails to start, which is loud. But clients would send their requests to the impostor and trust its replies. Before Windows capture ships, the client must check that the pipe's server runs as the same user: `GetNamedPipeServerProcessId`, then that process's token. Until then nothing on Windows can capture, so the impostor learns little.
+- **O26. Windows and macOS are untested on real machines (D113).** CI builds them and runs the portable tests. One question is open: whether a daemon started by an MCP host inside a Windows job object stops when the host closes the job.
 
 ## Manual M3 check
 

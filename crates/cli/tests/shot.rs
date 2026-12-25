@@ -1,6 +1,9 @@
 //! End-to-end: the `pinakin` binary, the daemon it starts, and a mock
 //! Screenshot portal on a private bus.
 
+// The mock portal runs on a private D-Bus: Linux only (D113).
+#![cfg(target_os = "linux")]
+
 #[path = "../../daemon/tests/support/mod.rs"]
 mod support;
 

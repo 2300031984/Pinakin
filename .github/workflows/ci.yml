@@ -2,7 +2,9 @@
 # clippy with warnings as errors, and the whole test suite, the desktop app
 # included. The tests use a mock portal on a private D-Bus, a GStreamer
 # test pattern instead of a screen, and ffprobe to check recordings (R15).
-# The release workflow calls it too (D100).
+# Windows and macOS build the CLI, the daemon and the MCP server, and run
+# the tests that need no portal (D113). The release workflow calls it too
+# (D100).
 name: CI
 
 on:
@@ -51,3 +53,29 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace --locked
+
+  # Capture is Linux-only for now (D113). This keeps the rest building and
+  # tested on Windows and macOS: the config, the capture list, the daemon
+  # over its named pipe or socket, and `unsupported_platform` for capture.
+  # The desktop app is not built here. Nothing here proves capture works.
+  other-systems:
+    name: clippy and tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked --no-fail-fast

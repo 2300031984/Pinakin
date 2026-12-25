@@ -2,20 +2,29 @@
 //!
 //! `filesrc ! decodebin ! videoconvert ! video/x-raw,format=RGB ! appsink`,
 //! paused; each timestamp is an accurate seek, and the frame is the appsink's
-//! preroll sample.
+//! preroll sample. GStreamer is used only on Linux for now (D113); elsewhere
+//! [`extract`] fails with [`Error::Unsupported`].
 
+#[cfg(target_os = "linux")]
 use std::io::Cursor;
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
 use gstreamer as gst;
+#[cfg(target_os = "linux")]
 use gstreamer::prelude::*;
+#[cfg(target_os = "linux")]
 use gstreamer_app as gst_app;
+#[cfg(target_os = "linux")]
 use gstreamer_video as gst_video;
-use image::{ImageFormat, RgbImage};
+#[cfg(target_os = "linux")]
+use image::ImageFormat;
+use image::RgbImage;
 
 use crate::error::{Error, Result};
 
 /// How long to wait for the decoder after opening or seeking.
+#[cfg(target_os = "linux")]
 const WAIT: gst::ClockTime = gst::ClockTime::from_seconds(10);
 
 /// One extracted frame, PNG-encoded.
@@ -28,6 +37,7 @@ pub struct Frame {
     pub png: Vec<u8>,
 }
 
+#[cfg(target_os = "linux")]
 fn media(e: impl std::fmt::Display) -> Error {
     Error::Media(e.to_string())
 }
@@ -46,6 +56,7 @@ pub fn fit(img: RgbImage, max_edge: u32) -> RgbImage {
 }
 
 /// Waits for a pending state change, turning a failure into the bus's error.
+#[cfg(target_os = "linux")]
 fn settle(pipeline: &gst::Pipeline) -> Result<()> {
     let (result, _, _) = pipeline.state(WAIT);
     if result.is_ok() {
@@ -62,6 +73,7 @@ fn settle(pipeline: &gst::Pipeline) -> Result<()> {
     Err(Error::Media(detail))
 }
 
+#[cfg(target_os = "linux")]
 fn sample_to_image(sample: &gst::Sample) -> Result<RgbImage> {
     let caps = sample.caps().ok_or_else(|| media("frame has no caps"))?;
     let info = gst_video::VideoInfo::from_caps(caps).map_err(media)?;
@@ -81,6 +93,7 @@ fn sample_to_image(sample: &gst::Sample) -> Result<RgbImage> {
 
 /// Extracts the frames of the video at `path` shown at each of `timestamps`
 /// (seconds), scaled so the longer edge is at most `max_edge`. Blocking.
+#[cfg(target_os = "linux")]
 pub fn extract(path: &Path, timestamps: &[f64], max_edge: u32) -> Result<Vec<Frame>> {
     crate::recorder::init()?;
     let make = |name: &str| {
@@ -153,6 +166,13 @@ pub fn extract(path: &Path, timestamps: &[f64], max_edge: u32) -> Result<Vec<Fra
     result
 }
 
+/// Fails with [`Error::Unsupported`]: there is no video decoder here yet.
+#[cfg(not(target_os = "linux"))]
+pub fn extract(path: &Path, timestamps: &[f64], max_edge: u32) -> Result<Vec<Frame>> {
+    let _ = (path, timestamps, max_edge);
+    Err(Error::Unsupported("extracting frames from a recording"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,9 +187,17 @@ mod tests {
         assert_eq!(fit(tall, 1000).dimensions(), (250, 1000));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn missing_file_is_a_media_error() {
         let err = extract(Path::new("/nonexistent/pinakin-x.mp4"), &[0.0], 100).unwrap_err();
         assert_eq!(err.code(), "media_error");
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn extracting_is_unsupported_here() {
+        let err = extract(Path::new("pinakin-x.mp4"), &[0.0], 100).unwrap_err();
+        assert_eq!(err.code(), "unsupported_platform");
     }
 }

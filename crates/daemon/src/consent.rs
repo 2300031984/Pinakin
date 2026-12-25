@@ -12,7 +12,7 @@
 use pinakin_core::Config;
 
 use crate::protocol::{Client, ErrorReply, Request, describe_target};
-use crate::server::{State, connect_bus};
+use crate::server::{State, connect_desktop};
 
 pub(crate) fn private_mode_error() -> ErrorReply {
     ErrorReply::new(
@@ -96,7 +96,7 @@ pub(crate) async fn check(client: &Client, request: &Request, state: &State) -> 
     state
         .approvals
         .require(&client.name, &what, config.privacy.agent_approval, async move || {
-            connect_bus(bus.as_deref()).await
+            connect_desktop(bus.as_deref()).await
         })
         .await
 }

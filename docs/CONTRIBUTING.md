@@ -69,8 +69,8 @@ When the app runs, it starts the daemon from the `pinakin` binary next to it. Bu
 ## How the code is organized
 
 ```
-crates/core     capture, portals, encoding, paths
-crates/daemon   state, IPC server, consent, audit log
+crates/core     capture, portals, encoding, paths (Linux-only parts are cfg-gated; stubs in src/unsupported/)
+crates/daemon   state, IPC server (transport.rs: socket or Windows named pipe), consent, audit log
 crates/mcp      MCP server and its tools
 crates/cli      the pinakin command
 app/src-tauri   the desktop app's Rust side (commands, tray, live updates)
@@ -80,17 +80,17 @@ docs/           the guides, decisions.md (every design choice), releasing and th
 packaging/      install.sh, the rpm spec, PKGBUILD, .deb builder, systemd unit, release scripts
 ```
 
-Everything goes through the daemon, which owns the portal sessions and recordings. The CLI, the MCP server and the app are its clients, over a user-only Unix socket. The app reads the output folders, the audit log and `config.toml` directly, so browsing doesn't fill the audit log.
+Everything goes through the daemon, which owns the portal sessions and recordings. The CLI, the MCP server and the app are its clients, over a user-only Unix socket (a named pipe on Windows). The app reads the output folders, the audit log and `config.toml` directly, so browsing doesn't fill the audit log.
 
 [decisions.md](decisions.md) records each design choice, and why. Read the entries for the part you're changing.
 
 ## Making a change
 
 1. **Branch from `main`.** Keep one change per pull request.
-2. **Write tests with the code.** Unit tests go next to the code. Integration tests go in `crates/daemon/tests/` and `crates/mcp/tests/`. Use the mocked portal, so tests don't need a real session.
+2. **Write tests with the code.** Unit tests go next to the code. Integration tests go in `crates/daemon/tests/` and `crates/mcp/tests/`. Use the mocked portal, so tests don't need a real session. The mock needs `dbus-daemon`, so those tests run on Linux only. `crates/daemon/tests/ipc.rs` runs on every system.
 3. **Record choices.** If the plan is unclear and you have to pick, use the simplest option that works, and add an entry to `docs/decisions.md`.
 4. **Check on a real session** when you change capture, recording, portals, the tray or keybinds. Say in the pull request which distro and compositor you used.
-5. **Run the checks.** Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` before you push. CI runs them too.
+5. **Run the checks.** Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` before you push. CI runs them too. On Windows or macOS, leave out `--workspace`: the app builds on Linux only for now.
 
 ### Rules that keep Pinakin trustworthy
 

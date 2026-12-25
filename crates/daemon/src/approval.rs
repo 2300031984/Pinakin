@@ -5,18 +5,25 @@
 //! request and remembers the answer "allow" in
 //! `$XDG_STATE_HOME/pinakin/approvals.json`; `always` asks every time;
 //! `never` doesn't ask.
+//!
+//! The prompt is a Linux notification for now. Elsewhere asking fails with
+//! `approval_unavailable`, so an agent is never let in unasked (D113).
 
-use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
+use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::Local;
+#[cfg(target_os = "linux")]
 use futures_util::StreamExt;
+use pinakin_core::Desktop;
 use pinakin_core::config::AgentApproval;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
 use zbus::zvariant::Value;
 
 use crate::protocol::ErrorReply;
@@ -24,12 +31,18 @@ use crate::protocol::ErrorReply;
 /// How long a prompt waits for an answer.
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 
+#[cfg(target_os = "linux")]
 const BUS_NAME: &str = "org.freedesktop.Notifications";
+#[cfg(target_os = "linux")]
 const PATH: &str = "/org/freedesktop/Notifications";
+#[cfg(target_os = "linux")]
 const INTERFACE: &str = "org.freedesktop.Notifications";
 /// How long to wait for an action after the prompt closed.
+#[cfg(target_os = "linux")]
 const LATE_ACTION: Duration = Duration::from_millis(200);
+#[cfg(target_os = "linux")]
 const ALLOW: &str = "allow";
+#[cfg(target_os = "linux")]
 const DENY: &str = "deny";
 
 /// Clients allowed under `ask-once`, by name, with when they were allowed.
@@ -64,7 +77,7 @@ impl Approvals {
         client: &str,
         what: &str,
         policy: AgentApproval,
-        conn: impl AsyncFnOnce() -> Result<zbus::Connection, ErrorReply>,
+        desktop: impl AsyncFnOnce() -> Result<Desktop, ErrorReply>,
     ) -> Result<(), ErrorReply> {
         if policy == AgentApproval::Never {
             return Ok(());
@@ -79,8 +92,8 @@ impl Approvals {
         } else {
             format!("{client} wants to {what}.")
         };
-        let conn = conn().await?;
-        if !ask(&conn, &format!("Allow {client} to see your screen?"), &body, self.timeout).await? {
+        let desktop = desktop().await?;
+        if !ask(&desktop, &format!("Allow {client} to see your screen?"), &body, self.timeout).await? {
             return Err(ErrorReply::new(
                 "consent_denied",
                 format!("the user did not allow {client} to {what}"),
@@ -111,9 +124,10 @@ impl Approvals {
     }
 }
 
-/// `$XDG_STATE_HOME/pinakin/approvals.json`.
+/// `approvals.json` in the state folder: `$XDG_STATE_HOME/pinakin` on Linux
+/// (see [`pinakin_core::paths::state_dir`]).
 pub fn default_path() -> Option<PathBuf> {
-    dirs::state_dir().map(|d| d.join("pinakin/approvals.json"))
+    pinakin_core::paths::state_dir().map(|d| d.join("approvals.json"))
 }
 
 fn load(path: &Path) -> Remembered {
@@ -144,33 +158,44 @@ pub fn forget(path: &Path, client: &str) -> io::Result<bool> {
 
 fn save(path: &Path, remembered: &Remembered) -> io::Result<()> {
     if let Some(dir) = path.parent() {
-        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        pinakin_core::private::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(remembered).map_err(io::Error::other)?;
-    OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?.write_all(&bytes)?;
+    pinakin_core::private::file_options()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&tmp)?
+        .write_all(&bytes)?;
     fs::rename(tmp, path)
 }
 
 fn unavailable(detail: impl std::fmt::Display) -> ErrorReply {
-    ErrorReply::new(
-        "approval_unavailable",
-        format!(
-            "Pinakin could not ask for approval ({detail}). It needs a notification server \
-             with action buttons; or set agent_approval = \"never\" under [privacy]"
-        ),
-    )
+    #[cfg(target_os = "linux")]
+    const NEEDS: &str = "It needs a notification server with action buttons; or set \
+                         agent_approval = \"never\" under [privacy]";
+    #[cfg(not(target_os = "linux"))]
+    const NEEDS: &str = "To let agents in without asking, set agent_approval = \"never\" under [privacy]";
+    ErrorReply::new("approval_unavailable", format!("Pinakin could not ask for approval ({detail}). {NEEDS}"))
+}
+
+/// Asks the user, and fails closed: there is no prompt here yet.
+#[cfg(not(target_os = "linux"))]
+async fn ask(
+    _desktop: &Desktop,
+    _summary: &str,
+    _body: &str,
+    _timeout: Duration,
+) -> Result<bool, ErrorReply> {
+    Err(unavailable(format!("there is no approval prompt on {} yet", std::env::consts::OS)))
 }
 
 /// Shows a notification with Allow and Deny, and waits for the answer.
 /// Dismissing it counts as Deny; no answer within `timeout` is an error.
-async fn ask(
-    conn: &zbus::Connection,
-    summary: &str,
-    body: &str,
-    timeout: Duration,
-) -> Result<bool, ErrorReply> {
-    let proxy = zbus::Proxy::new(conn, BUS_NAME, PATH, INTERFACE).await.map_err(unavailable)?;
+#[cfg(target_os = "linux")]
+async fn ask(desktop: &Desktop, summary: &str, body: &str, timeout: Duration) -> Result<bool, ErrorReply> {
+    let proxy = zbus::Proxy::new(desktop.bus(), BUS_NAME, PATH, INTERFACE).await.map_err(unavailable)?;
     let caps: Vec<String> = proxy.call("GetCapabilities", &()).await.map_err(unavailable)?;
     if !caps.iter().any(|c| c == "actions") {
         return Err(unavailable("the notification server has no action buttons"));
@@ -244,7 +269,7 @@ mod tests {
     #[tokio::test]
     async fn never_needs_no_bus() {
         let a = Approvals::new(None, APPROVAL_TIMEOUT);
-        let no_bus = async || -> Result<zbus::Connection, ErrorReply> { panic!("must not connect") };
+        let no_bus = async || -> Result<Desktop, ErrorReply> { panic!("must not connect") };
         a.require("x", "look", AgentApproval::Never, no_bus).await.unwrap();
     }
 
@@ -255,13 +280,16 @@ mod tests {
         let a = Approvals::new(Some(path.clone()), APPROVAL_TIMEOUT);
         a.remember("claude-code");
 
-        let no_bus = async || -> Result<zbus::Connection, ErrorReply> { panic!("must not connect") };
+        let no_bus = async || -> Result<Desktop, ErrorReply> { panic!("must not connect") };
         a.require("claude-code", "look", AgentApproval::AskOnce, no_bus).await.unwrap();
 
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"claude-code\""), "{text}");
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[tokio::test]

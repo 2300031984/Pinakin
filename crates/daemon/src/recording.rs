@@ -1,22 +1,30 @@
 //! One recording at a time: portal session, recorder task, start and stop.
+//! Recording is Linux-only for now; elsewhere starting one fails with
+//! `unsupported_platform` (D113).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+#[cfg(target_os = "linux")]
 use chrono::Local;
+#[cfg(target_os = "linux")]
 use pinakin_core::geometry::Crop;
+#[cfg(target_os = "linux")]
 use pinakin_core::recorder::{RecordOptions, Recorder, Source};
+#[cfg(target_os = "linux")]
 use pinakin_core::screencast::{self, ANY_DISPLAY, Timeouts, TokenStore};
+#[cfg(target_os = "linux")]
 use pinakin_core::{Config, Rect, paths};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::protocol::{
-    ActiveRecording, Activity, ActivityKind, Client, ErrorReply, RecordArgs, SavedRecording, StopArgs,
-    describe_target,
-};
-use crate::server::{State, connect_bus};
+use crate::protocol::{ActiveRecording, Activity, Client, ErrorReply, RecordArgs, SavedRecording, StopArgs};
+#[cfg(target_os = "linux")]
+use crate::protocol::{ActivityKind, describe_target};
+use crate::server::State;
+#[cfg(target_os = "linux")]
+use crate::server::connect_desktop;
 
 /// Where recorded frames come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +36,7 @@ pub enum VideoSource {
     TestPattern { num_buffers: Option<u32> },
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Info {
     id: String,
     path: PathBuf,
@@ -37,6 +46,7 @@ struct Info {
     activity: Activity,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Active {
     id: String,
     stop: Option<oneshot::Sender<()>>,
@@ -55,11 +65,13 @@ pub(crate) struct Recordings {
 /// frames under 32 pixels.
 pub const MIN_REGION: u32 = 32;
 
+#[cfg(target_os = "linux")]
 fn invalid(message: impl Into<String>) -> ErrorReply {
     ErrorReply::new("invalid_request", message)
 }
 
 /// What to record, resolved against the monitor layout.
+#[cfg(target_os = "linux")]
 struct Plan {
     /// Restore-token key: a display name, or [`ANY_DISPLAY`].
     key: String,
@@ -68,6 +80,7 @@ struct Plan {
     crop: Option<Crop>,
 }
 
+#[cfg(target_os = "linux")]
 async fn plan(args: &RecordArgs, state: &State) -> Result<Plan, ErrorReply> {
     if args.display.is_none() && args.region.is_none() {
         return Ok(Plan { key: ANY_DISPLAY.into(), expected: None, crop: None });
@@ -128,6 +141,19 @@ impl Recordings {
         self.info.lock().unwrap().as_ref().map(|i| i.activity.clone())
     }
 
+    /// Fails with `unsupported_platform`: there is no recorder here yet.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) async fn start(
+        &self,
+        args: RecordArgs,
+        client: &Client,
+        state: &State,
+    ) -> Result<ActiveRecording, ErrorReply> {
+        let _ = (args, client, state);
+        Err(pinakin_core::Error::Unsupported("recording the screen").into())
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) async fn start(
         &self,
         args: RecordArgs,
@@ -170,9 +196,9 @@ impl Recordings {
         let opts = &state.opts;
         let tokens = opts.restore_tokens.as_ref().map(|p| TokenStore::new(p.clone()));
         let restore = tokens.as_ref().and_then(|t| t.get(&plan.key));
-        let conn = connect_bus(opts.bus_address.as_deref()).await?;
+        let desktop = connect_desktop(opts.bus_address.as_deref()).await?;
         let timeouts = Timeouts { request: opts.portal_timeout, picker: opts.picker_timeout };
-        let started = screencast::start(&conn, restore.as_deref(), timeouts).await?;
+        let started = screencast::start(desktop.bus(), restore.as_deref(), timeouts).await?;
         // Private mode may have come on while the picker was open.
         if state.private_mode() {
             started.session.close().await;
@@ -267,7 +293,7 @@ impl Recordings {
             let result = recorder.run(stop).await;
             session.close().await;
             info.lock().unwrap().take();
-            drop(conn);
+            drop(desktop);
             result
                 .map(|f| SavedRecording {
                     id: task_id,

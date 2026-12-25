@@ -20,4 +20,7 @@ image.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# The mock portal of the integration tests (D113).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus.workspace = true
