@@ -8,6 +8,17 @@ Thanks for helping! Pinakin is a screenshot and screen recording tool for Linux 
 - **Fix a bug or build a feature.** Start with issues labelled `good first issue` or `help wanted`. Comment on the issue before you start, so two people don't do the same work.
 - **Improve the docs**, including this guide.
 
+## Social Winter of Code (SWoC27)
+
+Pinakin is a project in [Social Winter of Code](https://swoc.in/), Season 7. Its issues for the programme carry the `SWoC27` label and one difficulty: `Easy`, `Medium` or `Hard`.
+
+1. Pick an open `SWoC27` issue that nobody is assigned to, and comment that you'd like to work on it. Start once a maintainer assigns it to you.
+2. Work on one issue at a time. If an assigned issue has no activity for 7 days, a maintainer may give it to someone else.
+3. Open the pull request with `Closes #NUMBER` in its description, and follow [Making a change](#making-a-change).
+4. When a maintainer merges it, they add the issue's `SWoC27` and difficulty labels to the pull request.
+
+Only pull requests merged in the coding period, 1 January to 30 March 2027, count for SWoC. swoc.in gives each merged pull request +20 points for Easy, +30 for Medium and +40 for Hard.
+
 ## Set up in one command
 
 From a clone, this installs the system packages (it asks for your password) and Rust if needed:
@@ -86,7 +97,7 @@ Everything goes through the daemon, which owns the portal sessions and recording
 - **No network access and no telemetry.** Pinakin never talks to the internet.
 - **Agents ask first.** Anything that lets an agent see more of the screen must go through private mode, scope and approval (decisions D54 to D56).
 - **The audit log never holds image data,** only paths, sizes and counts.
-- **Out of scope for v1:** the build plan's section 10 lists ideas that wait until after v1, such as audio, editing and cloud upload. Please open an issue to discuss before working on one.
+- **Out of scope for v1:** "Not planned for v1" under Known limits in the [README](../README.md#known-limits) lists ideas that wait until after v1, such as audio, editing and cloud upload. Please open an issue to discuss before working on one.
 
 ### Style
 
@@ -106,11 +117,12 @@ Fill in the template. A maintainer reviews it, may ask for changes, and merges i
 | `good first issue` | A small, well-described task, good for a first contribution |
 | `help wanted` | Maintainers would welcome a pull request |
 | `bug`, `enhancement`, `documentation` | The kind of issue |
-| `area: core`, `daemon`, `mcp`, `cli`, `app`, `packaging` | Which part of Pinakin |
+| `area: core`, `daemon`, `mcp`, `cli`, `app`, `packaging`, `ci` | Which part of Pinakin |
 | `compositor: hyprland`, `niri`, `cosmic`, `distro-specific` | Where the problem happens |
 | `privacy`, `performance`, `ux`, `accessibility`, `tests` | The topic |
 | `needs triage`, `needs repro`, `needs manual check`, `blocked` | Where it stands |
 | `out of scope` | Waits until after v1 |
+| `SWoC27`, `Easy`, `Medium`, `Hard` | Part of Social Winter of Code, Season 7, and its difficulty (see [above](#social-winter-of-code-swoc27)) |
 
 The labels are defined in `.github/labels.yml`. Maintainers sync them to GitHub with `.github/sync-labels.sh`, which needs the GitHub CLI.
 
