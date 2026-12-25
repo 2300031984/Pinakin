@@ -277,10 +277,12 @@ mod tests {
 
     #[test]
     fn file_uri_is_percent_decoded() {
-        assert_eq!(
-            file_uri_to_path("file:///home/u/Pictures/Screen%20Shot.png").unwrap(),
-            PathBuf::from("/home/u/Pictures/Screen Shot.png")
-        );
+        #[cfg(not(windows))]
+        let (uri, path) = ("file:///home/u/Pictures/Screen%20Shot.png", "/home/u/Pictures/Screen Shot.png");
+        #[cfg(windows)]
+        let (uri, path) =
+            ("file:///C:/Users/u/Pictures/Screen%20Shot.png", r"C:\Users\u\Pictures\Screen Shot.png");
+        assert_eq!(file_uri_to_path(uri).unwrap(), PathBuf::from(path));
     }
 
     #[test]
