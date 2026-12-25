@@ -7,8 +7,7 @@
 //! [`FROZEN_TTL_SECS`](crate::protocol::FROZEN_TTL_SECS) if the app goes
 //! away, and when the daemon starts.
 
-use std::fs::{self, DirBuilder, Permissions};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -20,7 +19,7 @@ use crate::consent;
 use crate::protocol::{
     Activity, ActivityKind, Client, ErrorReply, Frozen, SelectDiscardArgs, SelectSaveArgs,
 };
-use crate::server::{Pending, Shooting, State, connect_bus};
+use crate::server::{Pending, Shooting, State, connect_desktop};
 
 /// The smallest side of a saved selection, in logical pixels. Anything
 /// smaller is a click or a slip of the mouse, and saves nothing.
@@ -105,11 +104,7 @@ pub(crate) async fn freeze(client: &Client, state: &State) -> Result<Frozen, Err
         )
     })?;
     let dir = frozen_dir(&opts.runtime_dir);
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .and_then(|()| fs::set_permissions(&dir, Permissions::from_mode(0o700)))
+    pinakin_core::private::create_dir_secured(&dir)
         .map_err(|e| ErrorReply::new("io", format!("creating {}: {e}", dir.display())))?;
     drop_frame(&state.frozen);
 
@@ -124,13 +119,13 @@ pub(crate) async fn freeze(client: &Client, state: &State) -> Result<Frozen, Err
         target: "all displays, to select an area".to_owned(),
     };
     let _shooting = Shooting::new(state, activity);
-    let conn = connect_bus(opts.bus_address.as_deref()).await?;
-    let capture = pinakin_core::screenshot::freeze(&conn, &dir, opts.portal_timeout).await?;
+    let desktop = connect_desktop(opts.bus_address.as_deref()).await?;
+    let capture = pinakin_core::screenshot::freeze(&desktop, &dir, opts.portal_timeout).await?;
     if state.private_mode() {
         remove(&capture.path);
         return Err(consent::private_mode_error());
     }
-    let _ = fs::set_permissions(&capture.path, Permissions::from_mode(0o600));
+    let _ = pinakin_core::private::secure_file(&capture.path);
 
     let id = format!("frozen-{}", state.next_frozen.fetch_add(1, Ordering::SeqCst) + 1);
     let frame = Frame {

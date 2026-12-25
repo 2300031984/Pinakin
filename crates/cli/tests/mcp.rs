@@ -2,6 +2,9 @@
 //! over stdio. The server starts the daemon on the first tool call; the
 //! daemon talks to a mock Screenshot portal on a private bus.
 
+// The mock portal runs on a private D-Bus: Linux only (D113).
+#![cfg(target_os = "linux")]
+
 #[path = "../../daemon/tests/support/mod.rs"]
 mod support;
 

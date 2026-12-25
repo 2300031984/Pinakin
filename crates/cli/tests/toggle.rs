@@ -2,6 +2,9 @@
 //! against a daemon that runs in this test, with a mock ScreenCast portal and
 //! a test-pattern source.
 
+// The mock portal runs on a private D-Bus: Linux only (D113).
+#![cfg(target_os = "linux")]
+
 #[path = "../../daemon/tests/support/mod.rs"]
 mod support;
 

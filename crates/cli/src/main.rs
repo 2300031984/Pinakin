@@ -143,7 +143,7 @@ fn me() -> Client {
 fn socket() -> Result<PathBuf, ExitCode> {
     pinakin_daemon::runtime_dir()
         .map(|dir| pinakin_daemon::socket_path(&dir))
-        .ok_or_else(|| fail("daemon_unavailable", "XDG_RUNTIME_DIR is not set"))
+        .ok_or_else(|| fail("daemon_unavailable", pinakin_daemon::NO_RUNTIME_DIR))
 }
 
 /// Starts `pinakin daemon`: with systemd when its unit is installed,
@@ -319,6 +319,7 @@ async fn daemon() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[cfg(unix)]
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let mut term = signal(SignalKind::terminate()).expect("installing SIGTERM handler");
@@ -327,5 +328,20 @@ async fn shutdown_signal() {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
         _ = hangup.recv() => {}
+    }
+}
+
+/// Ctrl+C or Ctrl+Break, the console closing, or Windows shutting down.
+#[cfg(windows)]
+async fn shutdown_signal() {
+    use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
+    let mut brk = ctrl_break().expect("installing the Ctrl+Break handler");
+    let mut close = ctrl_close().expect("installing the console-close handler");
+    let mut shutdown = ctrl_shutdown().expect("installing the shutdown handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = brk.recv() => {}
+        _ = close.recv() => {}
+        _ = shutdown.recv() => {}
     }
 }

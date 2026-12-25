@@ -131,7 +131,8 @@ Agents must ask for a display or a region, and the first time an agent captures,
 - Screenshots of a display or an area are refused when monitors have different scales.
 - No capture of single windows: on Wayland, apps can't identify each other's windows.
 - The packages aren't signed or in a repository yet, so they don't update with your system. To check a download, see the [release notes](https://github.com/youngoat911/pinakin/releases/tag/v0.1.0).
-- Not planned for v1: audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing, cloud upload, scheduled recording, GIF export, Windows and macOS, Flatpak and Snap packaging, X11-only sessions, and a plugin system.
+- Linux only for now. Windows and macOS support is in progress ([#15](https://github.com/youngoat911/pinakin/issues/15)): the CLI, daemon and MCP server build there, but capture fails with `unsupported_platform`.
+- Not planned for v1: audio capture, webcam overlay, cursor overlay, pause and resume, in-app editing, cloud upload, scheduled recording, GIF export, Flatpak and Snap packaging, X11-only sessions, and a plugin system.
 
 What has been checked where: [docs/release-checklist.md](docs/release-checklist.md).
 

@@ -57,6 +57,11 @@ pub enum Error {
     #[error("invalid timestamp: {0}")]
     InvalidTimestamp(String),
 
+    /// Something Pinakin can't do on this system yet: capture works only on
+    /// Linux with Wayland for now (D113).
+    #[error("{0} is not supported on {os} yet; Pinakin captures only on Linux with Wayland for now", os = std::env::consts::OS)]
+    Unsupported(&'static str),
+
     #[error("{context}: {source}")]
     Io {
         context: String,
@@ -85,6 +90,7 @@ impl Error {
             Error::RecordingFailed(_) => "recording_failed",
             Error::Media(_) => "media_error",
             Error::InvalidTimestamp(_) => "invalid_timestamp",
+            Error::Unsupported(_) => "unsupported_platform",
             Error::Io { .. } => "io",
         }
     }

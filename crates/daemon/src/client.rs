@@ -1,16 +1,16 @@
-//! Client side of the IPC socket, used by the CLI and the MCP server.
+//! Client side of the IPC socket (a named pipe on Windows), used by the CLI
+//! and the MCP server.
 
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 
 use crate::protocol::Response;
+use crate::transport::{self, ClientStream};
 
 /// How long [`call_or_start`] waits for a freshly spawned daemon (R17).
 pub const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -51,17 +51,36 @@ pub fn spawn_daemon(exe: &Path, verbose: bool) -> io::Result<()> {
     if verbose {
         cmd.arg("--verbose");
     }
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().map(drop)
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    detach(&mut cmd);
+    cmd.spawn().map(drop)
+}
+
+#[cfg(unix)]
+fn detach(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+}
+
+/// A new process group, so Ctrl+C in the caller's console doesn't reach the
+/// daemon, and no console window of its own (D113).
+#[cfg(windows)]
+fn detach(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
 }
 
 /// The systemd user unit that runs `pinakin daemon` (D90).
 pub const SYSTEMD_UNIT: &str = "pinakin.service";
 
-/// Starts the daemon: through its systemd user unit when that can serve
-/// this client (see [`systemd_can_serve`]), so its logs go to the journal;
-/// otherwise detached, as [`spawn_daemon`] does. The caller waits for the
-/// socket.
+/// Starts the daemon: on Linux through its systemd user unit when that can
+/// serve this client (see [`systemd_can_serve`]), so its logs go to the
+/// journal; otherwise detached, as [`spawn_daemon`] does. The caller waits
+/// for the socket.
 pub fn start_daemon(exe: &Path, verbose: bool) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
     if systemd_usable() {
         // A simple service counts as started once it runs, so this is quick,
         // and a unit that fails to run falls back to the detached start.
@@ -77,6 +96,7 @@ pub fn start_daemon(exe: &Path, verbose: bool) -> io::Result<()> {
 }
 
 /// Runs `systemctl --user ARGS` and returns its output if it succeeded.
+#[cfg(target_os = "linux")]
 fn systemctl(args: &[&str]) -> Option<String> {
     let out = Command::new("systemctl")
         .arg("--user")
@@ -88,6 +108,7 @@ fn systemctl(args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+#[cfg(target_os = "linux")]
 fn systemd_usable() -> bool {
     let Some(load_state) = systemctl(&["show", "--property=LoadState", "--value", SYSTEMD_UNIT]) else {
         return false;
@@ -121,16 +142,13 @@ pub fn systemd_can_serve(
         && own_runtime.is_some_and(|own| var("XDG_RUNTIME_DIR") == Some(own))
 }
 
-async fn connect(socket: &Path) -> Result<UnixStream, ClientError> {
-    UnixStream::connect(socket).await.map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::NotADirectory => {
-            ClientError::NotRunning
-        }
-        _ => ClientError::Io(e),
-    })
+async fn connect(socket: &Path) -> Result<ClientStream, ClientError> {
+    transport::connect(socket)
+        .await
+        .map_err(|e| if transport::is_not_running(&e) { ClientError::NotRunning } else { ClientError::Io(e) })
 }
 
-async fn exchange(mut stream: UnixStream, request: &impl Serialize) -> Result<Response, ClientError> {
+async fn exchange(mut stream: ClientStream, request: &impl Serialize) -> Result<Response, ClientError> {
     let mut line = serde_json::to_vec(request).map_err(|e| ClientError::Protocol(e.to_string()))?;
     line.push(b'\n');
     stream.write_all(&line).await?;
@@ -170,7 +188,7 @@ pub async fn call_or_start(
     exchange(stream, request).await
 }
 
-async fn wait_for_socket(socket: &Path, wait: Duration) -> Result<UnixStream, ClientError> {
+async fn wait_for_socket(socket: &Path, wait: Duration) -> Result<ClientStream, ClientError> {
     let deadline = Instant::now() + wait;
     loop {
         match connect(socket).await {

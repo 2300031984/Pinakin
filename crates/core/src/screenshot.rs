@@ -1,4 +1,5 @@
 //! Screenshots through the Screenshot portal, cropped and encoded as asked.
+//! The portal is Linux-only; the image work after it is not (D113).
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
@@ -9,12 +10,12 @@ use chrono::Local;
 use image::DynamicImage;
 use image::codecs::jpeg::JpegEncoder;
 use serde::{Deserialize, Serialize};
-use zbus::Connection;
 
 use crate::config::ImageFormat;
+use crate::desktop::Desktop;
 use crate::error::{Error, Result};
 use crate::geometry::{self, Crop, PixelRect};
-use crate::{paths, portal};
+use crate::paths;
 
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_QUALITY: u8 = 90;
@@ -41,11 +42,25 @@ pub struct Capture {
     pub format: ImageFormat,
 }
 
-/// Takes a screenshot through the portal on `conn`, then crops and saves it.
-pub async fn take_screenshot(conn: &Connection, opts: &ShotOptions) -> Result<Capture> {
-    let uri = portal::screenshot_uri(conn, opts.timeout).await?;
-    tracing::debug!(%uri, "portal wrote screenshot");
-    let source = file_uri_to_path(&uri)?;
+/// Asks the desktop for a screenshot and returns the file it wrote: on
+/// Linux, the Screenshot portal on the session bus.
+async fn grab(desktop: &Desktop, timeout: Duration) -> Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let uri = crate::portal::screenshot_uri(desktop.bus(), timeout).await?;
+        tracing::debug!(%uri, "portal wrote screenshot");
+        file_uri_to_path(&uri)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (desktop, timeout);
+        Err(Error::Unsupported("taking screenshots"))
+    }
+}
+
+/// Takes a screenshot of the desktop, then crops and saves it.
+pub async fn take_screenshot(desktop: &Desktop, opts: &ShotOptions) -> Result<Capture> {
+    let source = grab(desktop, opts.timeout).await?;
     let (dir, format, crop) = (opts.dir.clone(), opts.format, opts.crop);
     tokio::task::spawn_blocking(move || finish(&source, &dir, format, crop.as_ref()))
         .await
@@ -56,9 +71,8 @@ pub async fn take_screenshot(conn: &Connection, opts: &ShotOptions) -> Result<Ca
 /// desktop, as a PNG in `dir`. Unlike [`take_screenshot`], the portal's own
 /// file is removed even when this fails: a frozen frame is never worth
 /// keeping, so no full-screen image is left behind.
-pub async fn freeze(conn: &Connection, dir: &Path, timeout: Duration) -> Result<Capture> {
-    let uri = portal::screenshot_uri(conn, timeout).await?;
-    let source = file_uri_to_path(&uri)?;
+pub async fn freeze(desktop: &Desktop, dir: &Path, timeout: Duration) -> Result<Capture> {
+    let source = grab(desktop, timeout).await?;
     let dir = dir.to_owned();
     tokio::task::spawn_blocking(move || adopt(&source, &dir))
         .await

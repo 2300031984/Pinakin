@@ -4,9 +4,8 @@
 //! The file is `$XDG_STATE_HOME/pinakin/audit.jsonl`, readable only by the
 //! user. Entries older than `audit_log_days` are dropped at most once a day.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -150,7 +149,7 @@ impl AuditLog {
 
 fn ensure_parent(path: &Path) -> io::Result<()> {
     match path.parent() {
-        Some(dir) => DirBuilder::new().recursive(true).mode(0o700).create(dir),
+        Some(dir) => pinakin_core::private::create_dir_all(dir),
         None => Ok(()),
     }
 }
@@ -160,7 +159,7 @@ pub fn append(path: &Path, entry: &Entry) -> io::Result<()> {
     ensure_parent(path)?;
     let mut line = serde_json::to_vec(entry).map_err(io::Error::other)?;
     line.push(b'\n');
-    OpenOptions::new().create(true).append(true).mode(0o600).open(path)?.write_all(&line)
+    pinakin_core::private::file_options().create(true).append(true).open(path)?.write_all(&line)
 }
 
 /// Rewrites the log without entries older than `cutoff`; returns how many
@@ -186,7 +185,12 @@ pub fn prune_before(path: &Path, cutoff: DateTime<FixedOffset>) -> io::Result<us
         return Ok(0);
     }
     let tmp = path.with_extension("jsonl.tmp");
-    OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?.write_all(&kept)?;
+    pinakin_core::private::file_options()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&tmp)?
+        .write_all(&kept)?;
     fs::rename(&tmp, path)?;
     Ok(dropped)
 }
@@ -202,9 +206,10 @@ fn is_older(line: &str, cutoff: DateTime<FixedOffset>) -> bool {
         .is_some_and(|t| t < cutoff)
 }
 
-/// `$XDG_STATE_HOME/pinakin/audit.jsonl`.
+/// `audit.jsonl` in the state folder: `$XDG_STATE_HOME/pinakin` on Linux
+/// (see [`pinakin_core::paths::state_dir`]).
 pub fn default_path() -> Option<PathBuf> {
-    dirs::state_dir().map(|d| d.join("pinakin/audit.jsonl"))
+    pinakin_core::paths::state_dir().map(|d| d.join("audit.jsonl"))
 }
 
 /// Reads entries, oldest first, skipping lines that don't parse.
@@ -225,8 +230,6 @@ pub fn read(path: &Path) -> io::Result<Vec<Entry>> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use chrono::TimeZone;
     use pinakin_core::Capture;
 
@@ -317,10 +320,14 @@ mod tests {
 
         let entries = read(&path).unwrap();
         assert_eq!(entries, [shot_entry(20), shot_entry(21)]);
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
-        let dir_mode = std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode();
-        assert_eq!(dir_mode & 0o777, 0o700);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+            let dir_mode = std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode();
+            assert_eq!(dir_mode & 0o777, 0o700);
+        }
     }
 
     #[test]
