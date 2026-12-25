@@ -63,7 +63,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-26]
+        include:
+          - os: windows-2025
+            artifact: pinakin-windows-x86_64
+          - os: macos-26
+            artifact: pinakin-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -79,3 +83,18 @@ jobs:
 
       - name: Tests
         run: cargo test --locked --no-fail-fast
+
+      # Test builds for people who want to try Pinakin on Windows or macOS.
+      # These builds are unsigned and are not releases.
+      - name: Build the CLI
+        run: cargo build --release --locked -p pinakin-cli
+
+      - name: Upload the test build
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            target/release/pinakin
+            target/release/pinakin.exe
+          if-no-files-found: error
+          retention-days: 14
