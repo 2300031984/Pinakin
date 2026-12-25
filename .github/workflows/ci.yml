@@ -87,9 +87,11 @@ jobs:
       # Test builds for people who want to try Pinakin on Windows or macOS.
       # These builds are unsigned and are not releases.
       - name: Build the CLI
+        if: github.workflow == 'CI'
         run: cargo build --release --locked -p pinakin-cli
 
       - name: Upload the test build
+        if: github.workflow == 'CI'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
